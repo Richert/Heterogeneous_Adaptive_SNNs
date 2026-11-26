@@ -838,3 +838,77 @@ The four-ensemble numbers also include core and shell R per lobe.
 2. The shell targets are noisy (21–52 cells per lobe), so shell RMSE is 0.04–0.15.
 3. SCN4/5 coupling levels are not identifiable (homogeneous): parameters at bounds and a washout spike in SCN4.
 4. f_wash sits at its cap (5) in SCN1–3, i.e. a strong rebound.
+
+## 26. Four-ensemble model v2 (cell-count-weighted errors, ε ≤ 1; server, 2026-11-25)
+
+**Total loss** (×1e-3; not comparable with v1, because the weighting changed): base 24.4, tr 20.0.
+
+**Slice RMSE, tr:**
+
+| SCN1 | SCN2 | SCN3 | SCN4 | SCN5 |
+|---|---|---|---|---|
+| 0.022 | 0.033 | 0.032 | 0.026 | 0.025 |
+
+That is close to model C.
+
+**Couplings** (rad/h; range = starts within 5 % of the best loss):
+
+| | Model | Pre-TTX K_cc | Pre-TTX K_cs | Pre-TTX K_ss | Post-washout K_cc | Post-washout K_cs | Post-washout K_ss |
+|---|---|---|---|---|---|---|---|
+| SCN1 | base | 0.157 [0.14–0.16] | 0.031 | 0.056 | 0.109 | 0.022 | 0.039 |
+| SCN1 | tr | 0.272 [0.27–0.29] | 0.037 | 0.086 | 0.162 | 0.022 | 0.051 |
+| SCN2 | base | 0.18 [0.12–0.18] | 0.015 | 0.033 | 0.211 [0.19–0.26] | 0.018 | 0.038 |
+| SCN2 | tr | 0.45 [0.37–0.78] | 0.026 | 0.086 | 0.242 [0.21–0.25] | 0.014 | 0.046 |
+| SCN3 | base | 0.735 | 0.015 | 0.159 | 0.88 | 0.018 | 0.19 |
+| SCN3 | tr | 1.64 [1.53–1.68] | 0.016 | 0.20 | 1.97 | 0.019 | 0.24 |
+
+**Robust:**
+- Core → shell is WEAK, 0.015–0.037 rad/h, and stable across starts and models.
+- K_sc = 0 in SCN1/2 (ε → 0).
+- TTX blocks completely (f_ttx < 0.03).
+
+**Model-dependent:** K_cc changes by 1.7–2.4× between base and tr. Before TTX the core sits at its measurement ceiling,
+so K_cc is constrained mainly from below. Post-washout K_cc is better constrained in SCN1/2.
+
+**Unidentifiable:**
+- SCN4/5 (homogeneous): degenerate solutions, e.g. SCN4 cores coupled only through the shells (K_cs = K_sc = 2.75,
+  K_cc ≈ 0); SCN5 has its post-washout level at the bound.
+- ε at its bound of 1 in SCN3–5 (irrelevant for SCN3, where K_cs is tiny).
+
+**Artefacts:** spikes at washout where f_wash sits at its cap of 5 with τ_post = 2 h (SCN3/5). They lie behind the
+mask.
+
+## 27. Downstream dynamics of the four-ensemble network (2026-11-25, `scn_coreshell4_dynamics.py`; `coreshell4/dynamics_{tr,base}/`)
+
+**Reference:** the post-washout coupling of the tr fits (base = sensitivity); x = κ/κ_c (overall coupling scale
+relative to the incoherence threshold). SCN4/5 use the median structure and x of SCN1–3.
+
+**x_post:**
+
+| | SCN1 | SCN2 | SCN3 | SCN4/5 |
+|---|---|---|---|---|
+| tr | 7.8 | 12.8 | 76 | 12.8 |
+| base | 5.2 | 11.2 | 34 | 11.2 |
+
+**Two transitions as the coupling scale increases:**
+1. At x ≈ 1 the cores synchronise.
+2. Far above it, the shells lock to the cores (x ≈ 4–60). In between is a broad window where the shells beat relative
+   to the cores (R oscillates).
+
+**The fitted networks sit at the upper edge of that window:**
+- SCN1: tr inside (window up to 8.1, x_post 7.75); base inside (5.37 vs 5.22).
+- SCN2 and SCN3 are just past it: SCN2 10.3 vs 12.8; SCN3 60 vs 76.
+- So the intact SCN is close to the shell-locking transition. That fits the weak, lagging shell coherence after
+  washout.
+
+**Entrainment, with light to the cores only:**
+- At x_post, "cores locked, shells drifting" covers 19–30 % of the (f_d, F) grid against 6–18 % for "all locked".
+- Near threshold (x = 1.2), all locked covers 48–60 %.
+- This is a model counterpart of the forced desynchrony of ventral vs dorsal SCN under non-24-h light cycles
+  (de la Iglesia et al. 2004, recalled — verify).
+
+**Jet lag:** shells re-entrain more slowly than cores and can take the other direction (SCN4). The re-entrainment
+times are NOT reliable yet: the hourly phase error ripples by about ±1 h (sub-daily modulation), so the 1-h criterion
+fails. Use daily-averaged phases. The SCN1 base fits never meet the criterion (shell beating).
+
+**Robust between tr and base:** the two-transition structure, x_post near shell locking, and the entrainment classes.
