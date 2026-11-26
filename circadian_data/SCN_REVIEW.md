@@ -912,3 +912,21 @@ times are NOT reliable yet: the hourly phase error ripples by about ±1 h (sub-d
 fails. Use daily-averaged phases. The SCN1 base fits never meet the criterion (shell beating).
 
 **Robust between tr and base:** the two-transition structure, x_post near shell locking, and the entrainment classes.
+
+**Jet lag, fixed (daily-averaged phases):**
+
+Re-entrainment with the tr couplings (days, west 4–8 h / east 4–12 h):
+
+| | Cores | Shells |
+|---|---|---|
+| West | 4–13 | 8–18 (SCN5 up to 56) |
+| East | 5–17 | 9–41 |
+
+- Shells re-entrain 3–20 d after the cores.
+- The SCN5 shell (median coupling, weakly locked) is slowest.
+- Shells can take the other direction (SCN4, SCN5 at +8 h).
+- The coherence dip is largest for eastward shifts (R_min 0.59–0.73 at +8 h in SCN1/3/4).
+
+**base sensitivity:** close to tr except SCN1. There x_post = 5.2 lies inside the beating window, the shells never
+settle (≈ 55 d, R_min 0.68 for every shift), so the SCN1 jet-lag results hinge on where x_post sits relative to the
+shell-locking edge → PyCoBi validation (step 2).

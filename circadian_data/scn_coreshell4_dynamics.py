@@ -19,7 +19,9 @@ SCN1–3, with their own mixtures and α.
              mean): an ensemble is LOCKED if the phase-locking value of arg Z_e − θ_d over the last T_MEAS_E h ≥ PLV_LOCK;
              class: all locked | cores only | none
   jetlag     entrained at f_d = 1 c/d, F = F_JET, x = x_post; instantaneous shift of θ_d by Δ ∈ SHIFTS h (> 0 east /
-             advance); re-entrainment time of each ensemble (|ψ_e − ψ_e,ss| < 1 h for good), minimum slice R
+             advance); phase error ψ_e of each ensemble from the DAILY (24-h moving) average of Z_e e^{−iθ_d} (the hourly
+             phase ripples by ~±1 h within the light cycle), relative to the same daily average before the shift;
+             re-entrainment time = first day after which |ψ_e| < 1 h for good (NaN: not within T_JET); minimum slice R
   figure     per slice: (1) R vs x (sweep), (2) entrainment classes at x_post, (3) jet-lag phase errors (8 h east)
 
     PATH="$HOME/conda/envs/pycobi/bin:$PATH" python scn_coreshell4_dynamics.py ref sweep entrain jetlag figure
@@ -48,7 +50,7 @@ T_SET_E, T_MEAS_E = 150 * 24.0, 40 * 24.0
 PLV_LOCK = 0.9
 F_JET = 0.06
 SHIFTS = (-8, -4, 4, 8, 12)
-T_JET = 40 * 24.0
+T_JET = 60 * 24.0
 CORE = np.array([True, False, True, False])
 
 
@@ -174,22 +176,31 @@ def jetlag(r):
     Fv = np.full(B, F_JET); z = np.ones((B, mix["Om"].size), complex); t = 0.0
     for _ in range(int(T_SET_E / DT)):
         z = rk4(rhs, z, kap, light(Fv, wf * t), light(Fv, wf * (t + DT / 2)), light(Fv, wf * (t + DT)), DT); t += DT
-    psi_ss = np.angle((z @ Wt) * np.exp(-1j * wf * t))
+    acc = np.zeros((B, 4), complex)
+    for s in range(int(24 / DT)):                                         # daily-averaged reference phase
+        z = rk4(rhs, z, kap, light(Fv, wf * t), light(Fv, wf * (t + DT / 2)), light(Fv, wf * (t + DT)), DT); t += DT
+        acc += (z @ Wt) * np.exp(-1j * wf * t)
+    ref_ph = np.angle(acc)
     sh = S * 2 * np.pi / 24; t0 = t; rec = []
     for s in range(int(T_JET / DT)):
         th = lambda tt: wf * tt + sh
         z = rk4(rhs, z, kap, light(Fv, th(t)), light(Fv, th(t + DT / 2)), light(Fv, th(t + DT)), DT); t += DT
         if (s + 1) % int(round(1 / DT)) == 0:
-            Ze = z @ Wt; rec.append((t - t0, np.angle(Ze * np.exp(-1j * (wf * t + sh))[:, None] /
-                                                         np.exp(1j * psi_ss)), np.abs(z @ mix["w"])))
-    tt = np.array([q[0] for q in rec]); dpsi = np.array([q[1] for q in rec]) * 24 / (2 * np.pi)
-    Rsl = np.array([q[2] for q in rec])
+            rec.append((t - t0, (z @ Wt) * np.exp(-1j * (wf * t + sh))[:, None], np.abs(z @ mix["w"])))
+    tt = np.array([q[0] for q in rec]); X = np.array([q[1] for q in rec]); Rsl = np.array([q[2] for q in rec])
+    cs = np.cumsum(np.concatenate([np.zeros((1,) + X.shape[1:]), X]), axis=0)
+    Xd = (cs[24:] - cs[:-24]) / 24                                          # 24-h moving average (complex)
+    td = tt[23:]
+    dpsi = np.angle(Xd * np.exp(-1j * ref_ph)[None]) * 24 / (2 * np.pi)
     rt = np.full((B, 4), np.nan)
     for b in range(B):
         for e in range(4):
             bad = np.where(np.abs(dpsi[:, b, e]) >= 1.0)[0]
-            rt[b, e] = tt[bad[-1] + 1] / 24 if bad.size and bad[-1] + 1 < tt.size else (0.0 if not bad.size else np.nan)
-    return dict(t=tt, dpsi=dpsi, R=Rsl, re_days=rt, Rmin=Rsl.min(0))
+            if not bad.size:
+                rt[b, e] = 0.0
+            elif bad[-1] + 1 < td.size:
+                rt[b, e] = td[bad[-1] + 1] / 24
+    return dict(t=td, dpsi=dpsi, R=Rsl, re_days=rt, Rmin=Rsl.min(0))
 
 
 # ─── driver ──────────────────────────────────────────────────────────────────────────────────────
@@ -246,48 +257,74 @@ def figure(slices, ref, res, out_dir, model):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.colors import ListedColormap
-    from prl_style import set_prl_style, PNAS_DOUBLE
+    from matplotlib.patches import Patch
+    from matplotlib.gridspec import GridSpec
+    from prl_style import set_prl_style, PNAS_DOUBLE, pnas_panel_label
     set_prl_style("pnas")
     n = len(slices)
-    fig, ax = plt.subplots(3, n, figsize=(PNAS_DOUBLE, 5.6), squeeze=False,
-                           gridspec_kw=dict(hspace=0.55, wspace=0.35, left=0.07, right=0.98, top=0.95, bottom=0.08))
+    fig = plt.figure(figsize=(PNAS_DOUBLE, 7.4))
+    gs = GridSpec(4, 1, figure=fig, height_ratios=(1, 1, 1, 1.05), hspace=0.62, left=0.075, right=0.98, top=0.95,
+                  bottom=0.065)
+    rows = [gs[r].subgridspec(1, n, wspace=0.32) for r in range(3)]
+    r4 = gs[3].subgridspec(1, 3, wspace=0.35, width_ratios=(1.2, 1.2, 1))
     cmap = ListedColormap(["#f0f0f0", "#9ecae1", "#08519c"])
+    EC = {0: ("#08519c", "-", "core A"), 1: ("#e6550d", "-", "shell A"), 2: ("#6baed6", "--", "core B"),
+          3: ("#fdae6b", "--", "shell B")}
     for k, i in enumerate(slices):
         r = res.get(i, {}); xp = ref[i]["x_post"]
+        a = fig.add_subplot(rows[0][k])
         if "sweep" in r:
-            ax[0, k].plot(r["sweep"]["x"], r["sweep"]["R_ens"][:, 3], color="#fdae6b", lw=0.8, label="shell B")
-        if "sweep" in r:
-            s = r["sweep"]; a = ax[0, k]
-            lx = np.log(s["x"]); hw = 0.5 * np.mean(np.diff(lx))
+            sw = r["sweep"]; lx = np.log(sw["x"]); hw = 0.5 * np.mean(np.diff(lx))
             for c_, col in ((2, "#fdd0a2"), (3, "#dadaeb")):
-                for xv in lx[s["cls"] == c_]:
+                for xv in lx[sw["cls"] == c_]:
                     a.axvspan(np.exp(xv - hw), np.exp(xv + hw), color=col, lw=0)
-            a.set_xscale("log")
-            a.plot(s["x"], s["R"], "k-", lw=1.1, label="slice")
-            a.plot(s["x"], s["R_ens"][:, 0], color="#08519c", lw=0.8, label="core A")
-            a.plot(s["x"], s["R_ens"][:, 1], color="#e6550d", lw=0.8, label="shell A")
-            a.axvline(1, color="0.5", ls=":", lw=0.6); a.axvline(xp, color="#c0392b", ls="--", lw=0.8)
-            a.set_ylim(0, 1.02); a.set_xlabel("coupling κ/κ_c"); a.set_title(f"SCN{i}", fontweight="bold")
-            if k == 0:
-                a.set_ylabel("R"); a.legend(frameon=False, fontsize=5)
+            a.plot(sw["x"], sw["R"], "k-", lw=1.1, label="slice")
+            for e in range(4):
+                a.plot(sw["x"], sw["R_ens"][:, e], color=EC[e][0], ls=EC[e][1], lw=0.8, label=EC[e][2])
+            a.axvline(1, color="0.5", ls=":", lw=0.6); a.axvline(xp, color="#c0392b", ls="--", lw=0.9)
+            a.set_xscale("log"); a.set_ylim(0, 1.02); a.set_xlabel("coupling scale x = κ/κ$_c$")
+        a.set_title(f"SCN{i}" + (" (median coupling)" if ref[i]["source"] != "fit" else ""), fontweight="bold",
+                    fontsize=6.5)
+        if k == 0:
+            a.set_ylabel("R"); pnas_panel_label(a, "A", dx=-22)
+            a.legend(frameon=False, fontsize=4.8, loc="lower right", handlelength=1.2)
+        a = fig.add_subplot(rows[1][k])
         if "entrain" in r:
-            x, plv, cls = r["entrain"][-1]; a = ax[1, k]
+            x, plv, cls = r["entrain"][-1]
             a.imshow(cls, origin="lower", aspect="auto", cmap=cmap, vmin=-0.5, vmax=2.5,
                      extent=(FD_GRID[0], FD_GRID[-1], F_GRID[0], F_GRID[-1]))
-            a.set_xlabel("driving frequency (c/d)"); a.set_title(f"x_post = {x:.2f}", fontsize=6)
-            if k == 0:
-                a.set_ylabel("light F (rad/h)")
+            a.set_xlabel("driving frequency (c/d)"); a.set_title(f"x = x$_{{post}}$ = {x:.1f}", fontsize=6)
+        if k == 0:
+            a.set_ylabel("light F (rad/h)"); pnas_panel_label(a, "B", dx=-22)
+            a.legend(handles=[Patch(color="#08519c", label="all locked"), Patch(color="#9ecae1", label="cores only"),
+                              Patch(color="#f0f0f0", label="none")], frameon=False, fontsize=4.8, loc="upper left")
+        a = fig.add_subplot(rows[2][k])
         if "jetlag" in r:
-            j = r["jetlag"]; a = ax[2, k]; b = SHIFTS.index(8)
-            for e, col in ((0, "#08519c"), (1, "#e6550d"), (2, "#6baed6"), (3, "#fdae6b")):
-                a.plot(j["t"] / 24, j["dpsi"][:, b, e], color=col, lw=0.9)
-            a.axhline(0, color="0.5", lw=0.5); a.set_ylim(-12, 12); a.set_xlabel("days after 8-h east shift")
-            if k == 0:
-                a.set_ylabel("phase error (h)")
-    fig.suptitle(f"four-ensemble network at the fitted post-washout coupling ({model}); entrainment: grey none, "
-                 "light blue cores only, blue all", fontsize=6.5)
+            j = r["jetlag"]; b = SHIFTS.index(8)
+            for e in range(4):
+                a.plot(j["t"] / 24, j["dpsi"][:, b, e], color=EC[e][0], ls=EC[e][1], lw=0.9)
+            a.axhline(0, color="0.5", lw=0.5); a.axhspan(-1, 1, color="0.92", lw=0)
+            a.set_ylim(-12, 12); a.set_xlabel("days after 8-h east shift")
+        if k == 0:
+            a.set_ylabel("daily phase error (h)"); pnas_panel_label(a, "C", dx=-22)
+    a1 = fig.add_subplot(r4[0]); a2 = fig.add_subplot(r4[1]); a3 = fig.add_subplot(r4[2])
+    cols = plt.get_cmap("viridis")(np.linspace(0, 0.85, n))
+    for k, i in enumerate(slices):
+        j = res.get(i, {}).get("jetlag")
+        if j is None:
+            continue
+        core = np.nanmax(j["re_days"][:, CORE], axis=1); shell = np.nanmax(j["re_days"][:, ~CORE], axis=1)
+        a1.plot(SHIFTS, core, "o-", color=cols[k], ms=2.5, lw=0.9, label=f"SCN{i}")
+        a2.plot(SHIFTS, shell, "o--", color=cols[k], ms=2.5, lw=0.9)
+        a3.plot(SHIFTS, j["Rmin"], "o-", color=cols[k], ms=2.5, lw=0.9)
+    for a_, t_ in ((a1, "cores"), (a2, "shells")):
+        a_.set_xlabel("shift (h; > 0 east)"); a_.set_ylabel(f"re-entrainment, {t_} (d)"); a_.set_ylim(0, None)
+        a_.axvline(0, color="0.6", lw=0.5)
+    a1.legend(frameon=False, fontsize=5, ncol=2); pnas_panel_label(a1, "D", dx=-22)
+    a3.set_xlabel("shift (h; > 0 east)"); a3.set_ylabel("minimum slice R"); a3.set_ylim(0, 1)
     for ext in ("png", "pdf"):
-        fig.savefig(os.path.join(out_dir, f"scn_coreshell4_dynamics.{ext}"), dpi=250)
+        fig.savefig(os.path.join(out_dir, f"scn_coreshell4_dynamics.{ext}"), dpi=300)
+    plt.close(fig)
 
 
 if __name__ == "__main__":
