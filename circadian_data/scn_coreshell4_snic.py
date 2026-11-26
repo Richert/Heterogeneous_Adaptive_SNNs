@@ -21,7 +21,7 @@ import numpy as np
 import scn_coreshell4_dynamics as D
 import scn_coreshell4_pycobi as P
 
-CASES = ("1:tr", "1:base", "2:tr", "3:tr", "3:base")
+CASES = ("1:tr", "1:base", "2:tr", "3:tr", "3:base", "4:tr", "4:base")
 D_GRID = np.geomspace(3e-3, 0.2, 10)
 DT = 0.5
 T_TR, T_MEAS = 3e4, 2e5
