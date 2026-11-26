@@ -954,3 +954,9 @@ below it, SCN3 above it; SCN2 depends on the model).
   recording.
 - Shell locking, shell lead, re-entrainment and partial entrainment are therefore all sensitive to coupling changes
   of order 10–25 %.
+
+**SNIC check (`scn_coreshell4_snic.py`; `coreshell4/pycobi/snic_scaling.*`):** below every fold, the shell–core beat
+period scales as d^(−0.49…−0.50) (d = 1 − x/x_f, over 0.3–20 %; periods 500 h → 4–7·10³ h).
+- Cases: SCN1 tr and base (lobe A), SCN2 tr (lobe A), SCN3 tr and base (the LOBE-B shell unlocks; the lobe-A shell
+  stays locked).
+- **The shell-locking transition is a saddle-node on an invariant circle in all cases.**
