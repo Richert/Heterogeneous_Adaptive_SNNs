@@ -930,3 +930,27 @@ Re-entrainment with the tr couplings (days, west 4–8 h / east 4–12 h):
 **base sensitivity:** close to tr except SCN1. There x_post = 5.2 lies inside the beating window, the shells never
 settle (≈ 55 d, R_min 0.68 for every shift), so the SCN1 jet-lag results hinge on where x_post sits relative to the
 shell-locking edge → PyCoBi validation (step 2).
+
+## 28. PyCoBi validation of the shell-locking transition (2026-11-25, `scn_coreshell4_pycobi.py`; `coreshell4/pycobi/`)
+
+**Method:** time rescaled by 100, to work around the PyRates Fortran line-wrap bug with scientific literals.
+
+**The locked branch ends in a FOLD (LP) at the shell-locking transition**, at the edge of the sweep's beating window:
+
+| | tr fold | tr x_post | tr x_post / fold | base fold | base x_post | base x_post / fold |
+|---|---|---|---|---|---|---|
+| SCN1 | 8.31 | 7.75 | 0.93 (just unlocked) | 5.46 | 5.22 | 0.96 (unlocked) |
+| SCN2 | 10.43 | 12.83 | 1.23 | none | 11.19 | — |
+| SCN3 | 60.4 | 76.3 | 1.26 | 27.6 | 34.0 | 1.23 |
+
+- In SCN2 with base there is no fold: the shells lock gradually, without a bifurcation.
+- **Fold type:** in SCN1 base, the stable limit cycle (shell beating) continued from the low-coupling Hopf points
+  reaches the fold with diverging period (up to 2·10⁴ h). So the transition is a saddle-node on an invariant circle
+  (SNIC)-like locking: below it the shells drift relative to the cores, with a beat period → ∞ at the fold.
+
+**Conclusion:** the fitted intact networks sit within 7–26 % of the shell-locking SNIC, on either side (SCN1 just
+below it, SCN3 above it; SCN2 depends on the model).
+- Near the fold the beat period is weeks, which is indistinguishable from locking within the ~1-week post-washout
+  recording.
+- Shell locking, shell lead, re-entrainment and partial entrainment are therefore all sensitive to coupling changes
+  of order 10–25 %.
