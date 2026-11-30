@@ -61,11 +61,32 @@ PSI_RMIN = 0.3
 CPD = 24 / (2 * np.pi)
 PAR = dict(K_cc=(1e-3, 5.0, "log"), K_cs=(1e-3, 5.0, "log"), K_ss=(1e-4, 5.0, "log"), eps=(0.0, EPS_MAX, "lin"),
            alpha=(-0.6, 0.6, "lin"), f_ttx=(1e-4, 1.0, "log"), u_rec=(0.0, 1.0, "lin"), f_wash=(0.02, 5.0, "log"),
-           f_post=(0.02, 10.0, "log"), g_tr=(1e-5, 0.3, "log"), tau_tr=(1.0, 72.0, "log"))
+           f_post=(0.02, 10.0, "log"), g_tr=(1e-5, 0.3, "log"), tau_tr=(1.0, 72.0, "log"),
+           beta=(0.3, 10.0, "log"), P0=(0.0, 0.5, "lin"), lag=(0.0, 48.0, "lin"))
 BASE = ("K_cc", "K_cs", "K_ss", "eps", "alpha", "f_ttx", "u_rec", "f_wash", "f_post")
-MODELS = dict(base=BASE, tr=BASE + ("g_tr", "tau_tr"))
+# PROXY-DRIVEN coupling (2026-11-30): ρ(t) = max((P(t + lag) − P0) / (1 − P0), RHO_MIN)^β, P = the slice's median
+# noise-corrected relative single-cell envelope (scn_coupling_proxy; 1 before TTX). Replaces f_ttx, u_rec, f_wash, f_post.
+PX = ("K_cc", "K_cs", "K_ss", "eps", "alpha", "beta", "P0", "lag")
+BETA_GRID = (1.5, 2.0, 3.0, 4.0, 6.0)                       # shared-β profile: β fixed, the rest fitted per slice
+RHO_MIN = 1e-4
+MODELS = dict(base=BASE, tr=BASE + ("g_tr", "tau_tr"), px=PX, pxtr=PX + ("g_tr", "tau_tr"))
+for _b in BETA_GRID:
+    MODELS[f"pxtr_b{_b:g}"] = tuple(k for k in PX if k != "beta") + ("g_tr", "tau_tr", f"fix:beta={_b:g}")
 START = dict(K_cc=0.3, K_cs=0.15, K_ss=0.05, eps=0.05, alpha=0.0, f_ttx=0.05, u_rec=0.8, f_wash=1.5, f_post=0.8,
-             g_tr=0.01, tau_tr=12.0)
+             g_tr=0.01, tau_tr=12.0, beta=2.5, P0=0.1, lag=6.0)
+_PROXY = {}
+
+
+def proxy(i):
+    """Hourly slice-median relative envelope P(t) of slice i (scn_coupling_proxy)."""
+    if i not in _PROXY:
+        st = np.load(os.path.join(S.OUT, "coupling_proxy", "proxy.npy"), allow_pickle=True).item()
+        _PROXY[i] = np.asarray(st[i]["P_all"], float)
+    return _PROXY[i]
+
+
+def free_keys(keys):
+    return [k for k in keys if not k.startswith("fix:")]
 
 
 # ─── ensembles, mixtures, targets ────────────────────────────────────────────────────────────────
@@ -156,7 +177,7 @@ def context(i):
 # ─── parameters, coupling time course, simulation, loss ──────────────────────────────────────────
 def to_x(p, keys):
     x = []
-    for k in keys:
+    for k in free_keys(keys):
         lo, hi, tr = PAR[k]
         if tr == "log":
             u = (np.log(np.clip(p[k], lo * 1.000001, hi * 0.999999)) - np.log(lo)) / (np.log(hi) - np.log(lo))
@@ -168,14 +189,37 @@ def to_x(p, keys):
 
 def from_x(x, keys):
     p = {}
-    for k, xi in zip(keys, x):
+    for k in keys:
+        if k.startswith("fix:"):
+            n_, v_ = k[4:].split("="); p[n_] = float(v_)
+    for k, xi in zip(free_keys(keys), x):
         lo, hi, tr = PAR[k]; u = 1 / (1 + np.exp(-xi))
         p[k] = float(np.exp(np.log(lo) + u * (np.log(hi) - np.log(lo)))) if tr == "log" else float(lo + u * (hi - lo))
     return p
 
 
 def t_rec(p, ttx, wash):
+    if "u_rec" not in p:
+        return np.nan
     return ttx + S.TRANSIENT_H + p["u_rec"] * (wash - ttx - S.TRANSIENT_H)
+
+
+def rho_proxy(p, i, tg):
+    P = proxy(i); th = np.arange(P.size, dtype=float)
+    v = (np.interp(tg + p["lag"], th, P) - p["P0"]) / (1 - p["P0"])
+    return np.maximum(v, RHO_MIN) ** p["beta"]
+
+
+def rho_any(p, i, tg, ttx, wash):
+    return rho_proxy(p, i, tg) if "beta" in p else rho_t(p, tg, ttx, wash)
+
+
+def f_post_eff(p, i, wash):
+    """Post-washout coupling multiplier: f_post, or the median proxy ρ from washout + 48 h to the end."""
+    if "beta" not in p:
+        return p["f_post"]
+    P = proxy(i); t = np.arange(wash + 48, P.size - S.EDGE_END_H, dtype=float)
+    return float(np.median(rho_proxy(p, i, t)))
 
 
 def rho_t(p, tg, ttx, wash):
@@ -205,7 +249,7 @@ def simulate(p, i):
     Gm = coupling_matrix(p)[ce] * np.exp(-1j * p["alpha"])                       # (M, 4): input to each component
     t0, t1 = int(ti[0]), int(ti[-1]); n = t1 - t0; sub = int(round(1 / DT))
     tgr = t0 + 0.5 * DT * np.arange(2 * n * sub + 1)
-    rg = rho_t(p, tgr, float(g["ttx"]), float(g["wash"]))
+    rg = rho_any(p, i, tgr, float(g["ttx"]), float(g["wash"]))
     gtr = np.where(tgr >= float(g["ttx"]), p.get("g_tr", 0.0) * np.exp(-np.clip(tgr - float(g["ttx"]), 0, None) /
                                                                        p.get("tau_tr", 1.0)), 0.0)
     lin = 1j * Om - De
@@ -262,20 +306,22 @@ def _job(args):
     return i, r.x, float(r.fun)
 
 
-def coupling_summary(p):
+def coupling_summary(p, fpost=None):
     """Effective coupling strengths (rad/h) before TTX and after washout."""
     eff = dict(K_cc=p["K_cc"], K_cs=p["K_cs"], K_sc=p["eps"] * p["K_cs"], K_ss=p["K_ss"])
-    return dict(pre=eff, post={k: v * p["f_post"] for k, v in eff.items()})
+    fp = p["f_post"] if fpost is None else fpost
+    return dict(pre=eff, post={k: v * fp for k, v in eff.items()})
 
 
 def fit(slices, models, n_starts, procs):
     for i in slices:
         context(i)
     for name in models:
-        keys = MODELS[name]; t_ = time.time(); mi = 300 * len(keys); rng = np.random.default_rng(3)
+        keys = MODELS[name]; nf = len(free_keys(keys)); t_ = time.time(); mi = 300 * nf
+        rng = np.random.default_rng(3)
         x_start = to_x(START, keys); jobs = []
         for i in slices:
-            X0 = [x_start] + [x_start + rng.normal(0, 1.2, len(keys)) for _ in range(n_starts - 1)]
+            X0 = [x_start] + [x_start + rng.normal(0, 1.2, nf) for _ in range(n_starts - 1)]
             jobs += [(i, keys, x0, mi, 1e-4, 1e-7) for x0 in X0]
         with Pool(procs) as pool:
             R = pool.map(_job, jobs, chunksize=1)
@@ -285,14 +331,14 @@ def fit(slices, models, n_starts, procs):
                     best[i] = (x, L)
             P = pool.map(_job, [(i, keys, best[i][0], 2 * mi, 1e-5, 1e-8) for i in slices], chunksize=1)
         for i, xb, _ in P:
-            L, det = loss(xb, keys, i, detail=True); g = TG.load(i)
-            near = [coupling_summary(det["params"])] + \
-                [coupling_summary(from_x(x, keys)) for j, x, Lj in R if j == i and Lj <= (1 + NEAR) * L]
+            L, det = loss(xb, keys, i, detail=True); g = TG.load(i); wsh = int(g["wash"])
+            cs = lambda q: coupling_summary(q, f_post_eff(q, i, wsh))
+            near = [cs(det["params"])] + [cs(from_x(x, keys)) for j, x, Lj in R if j == i and Lj <= (1 + NEAR) * L]
             spread = {ph: {k: [float(min(q[ph][k] for q in near)), float(max(q[ph][k] for q in near))]
                            for k in near[0][ph]} for ph in ("pre", "post")}
-            det.update(slice=i, model=name, keys=keys, x=xb, loss=L, n_free=len(keys),
+            det.update(slice=i, model=name, keys=keys, x=xb, loss=L, n_free=nf, f_post_eff=f_post_eff(det["params"], i, wsh),
                        t_rec_h=t_rec(det["params"], float(g["ttx"]), float(g["wash"])),
-                       start_losses=sorted(r[2] for r in R if r[0] == i), coupling=coupling_summary(det["params"]),
+                       start_losses=sorted(r[2] for r in R if r[0] == i), coupling=cs(det["params"]),
                        coupling_near=spread, n_near=len(near) - 1)
             np.save(os.path.join(OUT, f"scn{i}_{name}{TAG}_fit.npy"), det, allow_pickle=True)
             print(f"[fit {name}] SCN{i}: loss {L * 1e3:.3f}e-3 | RMSE " +
@@ -315,7 +361,7 @@ def figure(slices, models):
     set_prl_style("pnas")
     fig, ax = plt.subplots(4, len(slices), figsize=(PNAS_DOUBLE, 6.4), sharex="col", squeeze=False,
                            gridspec_kw=dict(hspace=0.15, wspace=0.3, left=0.07, right=0.99, top=0.95, bottom=0.07))
-    col = dict(core="#08519c", shell="#e6550d"); ls = dict(base="-", tr="--")
+    col = dict(core="#08519c", shell="#e6550d"); ls = dict(base="-", tr="--", px=":", pxtr="-.")
     for k, i in enumerate(slices):
         g, tg, model, prep, z0, ti = context(i)
         td = np.arange(int(g["T"])) / 24
@@ -334,10 +380,10 @@ def figure(slices, models):
             r = np.load(fp, allow_pickle=True).item(); tt = r["ti"] / 24
             for L in (0, 1):
                 for e, nm in ((2 * L, "core"), (2 * L + 1, "shell")):
-                    ax[L, k].plot(tt, tg["c"][e][r["ti"]] * np.abs(r["Ze"][:, e]), color=col[nm], lw=1.2, ls=ls[name])
+                    ax[L, k].plot(tt, tg["c"][e][r["ti"]] * np.abs(r["Ze"][:, e]), color=col[nm], lw=1.2, ls=ls.get(name, "-"))
                 ax[3, k].plot(tt, np.angle(r["Ze"][:, 2 * L + 1] * np.conj(r["Ze"][:, 2 * L])) * CPD,
-                              color=("#1b7837", "#762a83")[L], lw=1.2, ls=ls[name])
-            ax[2, k].plot(tt, g["c"][r["ti"]] * np.abs(r["Z"]), color="#c0392b", lw=1.2, ls=ls[name], label=name)
+                              color=("#1b7837", "#762a83")[L], lw=1.2, ls=ls.get(name, "-"))
+            ax[2, k].plot(tt, g["c"][r["ti"]] * np.abs(r["Z"]), color="#c0392b", lw=1.2, ls=ls.get(name, "-"), label=name)
         ax[0, k].set_title(f"SCN{i}", fontweight="bold")
         for r_ in range(3):
             ax[r_, k].set_ylim(0, 1.02)
@@ -345,7 +391,7 @@ def figure(slices, models):
     ax[0, 0].set_ylabel("lobe A R"); ax[1, 0].set_ylabel("lobe B R"); ax[2, 0].set_ylabel("slice R")
     ax[3, 0].set_ylabel("shell − core (h)"); ax[2, 0].legend(frameon=False, fontsize=5.5)
     for ext in ("png", "pdf"):
-        fig.savefig(os.path.join(OUT, f"scn_coreshell4_fits{TAG}.{ext}"), dpi=250)
+        fig.savefig(os.path.join(OUT, f"scn_coreshell4_fits{TAG}" + ("" if set(models) <= {"base", "tr"} else "_" + "-".join(models)) + f".{ext}"), dpi=250)
 
 
 if __name__ == "__main__":
