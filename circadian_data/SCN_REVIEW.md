@@ -960,3 +960,36 @@ period scales as d^(−0.49…−0.50) (d = 1 − x/x_f, over 0.3–20 %; period
 - Cases: SCN1 tr and base (lobe A), SCN2 tr (lobe A), SCN3 tr and base (the LOBE-B shell unlocks; the lobe-A shell
   stays locked).
 - **The shell-locking transition is a saddle-node on an invariant circle in all cases.**
+
+## 29. Envelope / baseline as a coupling proxy: diagnostic (2026-11-30, `scn_coupling_proxy.py`; `coupling_proxy/`)
+
+**Proxy:** per-cell relative envelope A/B (noise-corrected, normalised to pre-TTX), median per four-ensemble group,
+compared with the fitted ρ(t) (v2 tr / base).
+
+**Correlation of log P with log ρ:** 0.77–0.95, but it is dominated by the step at TTX application, so it is a weak
+test.
+
+**What the proxy shows:**
+- **Under TTX:** P drops to 0.2–0.4 (SCN1–3), not to the fitted ρ_ttx ≈ 0.003–0.03. Either the mapping is strongly
+  nonlinear (ρ ≈ P^β with β ≈ 3), or there is a coupling-independent amplitude floor (uncoupled cells keep some
+  rhythm).
+- **No recovery under TTX:** P is flat or slowly declining in SCN1–3. That contradicts the fitted ramp in coupling,
+  which starts 1–4 days before washout.
+- **No rebound at washout:** P steps back up without overshoot, against the fitted f_wash = 5. The washout window is
+  masked, and medium changes affect it.
+- **Post-washout levels match tr:**
+
+  | | SCN1 | SCN2 | SCN3 |
+  |---|---|---|---|
+  | Proxy P | 0.53–0.73 | 0.50–0.70 | 1.15–1.35 |
+  | tr f_post | 0.60 | 0.53 | 1.20 |
+
+- **SCN4:** shell P collapses to 0.05–0.09 against 0.24 in the core, so the shells lose rhythmicity more under TTX.
+- **Noise correction changes little.** The baseline B/B_pre drops to 0.4–0.6 under TTX and steps back at washout.
+  Those steps are medium-change-contaminated, so B is not usable across epochs.
+
+**Implication:** the proxy supports the block and the post-washout coupling levels. It does NOT support the fitted
+recovery ramp or the rebound, which carried the resynchronisation timing in the fits.
+
+**Next test:** a proxy-driven fit, ρ(t) = (P(t)/P_pre)^β with β shared across slices (optionally an amplitude floor
+P_0). It tests whether the resynchronisation timing can be explained without the ramp and rebound.
