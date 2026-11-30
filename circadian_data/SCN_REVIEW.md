@@ -993,3 +993,128 @@ recovery ramp or the rebound, which carried the resynchronisation timing in the 
 
 **Next test:** a proxy-driven fit, ρ(t) = (P(t)/P_pre)^β with β shared across slices (optionally an amplitude floor
 P_0). It tests whether the resynchronisation timing can be explained without the ramp and rebound.
+
+## 30. Proxy-driven coupling fits (2026-11-30, server; `scn_coreshell4.py` models px / pxtr / pxtr_b*; `coreshell4/`)
+
+**Model:** ρ(t) = max((P(t+lag) − P0)/(1 − P0), 1e-4)^β, where P is the slice-median relative envelope from §29. The
+proxy replaces the parametric TTX / ramp / rebound / post time course. pxtr adds the TTX-onset transient.
+pxtr_b{1.5,2,3,4,6} fix one shared β.
+
+**Total loss (×10⁻³, v2 weights):**
+
+| tr | base | px | pxtr | b1.5 | b2 | b3 | b4 | b6 |
+|---|---|---|---|---|---|---|---|---|
+| 16.7 | 20.6 | 22.5 | 20.7 | 25.6 | 27.2 | 31.7 | 54.9 | 352 |
+
+Per slice, pxtr vs tr: SCN1 7.0 vs 3.5 · SCN2 6.1 vs 7.3 · SCN3 4.4 vs 3.1 · SCN4 3.2 vs 2.7.
+
+**Free pxtr parameters:**
+
+| | β | P0 | lag (h) |
+|---|---|---|---|
+| SCN1 | 0.30 | 0.23 | 24 |
+| SCN2 | 4.1 | 0 | 48 (at bound) |
+| SCN3 | 0.73 | 0.5 (at bound) | 26 |
+| SCN4 | 2.2 | 0 | 8 |
+
+**Coupling multiplier ρ, median over the TTX epoch → post-washout:**
+
+| | pxtr | tr |
+|---|---|---|
+| SCN1 | 0.063 → 0.87 | 0.028 → 0.60 |
+| SCN2 | 0.0009 → 0.11 (pre K_cc 4.2, so absolute post K_cc ≈ 0.47) | 0.026 → 0.53 |
+| SCN3 | 0.0013 → 1.0 | 0.0028 → 1.2 |
+
+**Reading:**
+1. With no ramp or rebound, the proxy reproduces the slice-R decline and the resynchronisation timing in SCN1–3.
+   SCN2 is even slightly better than tr. Neither the ramp nor the rebound is needed. The timing comes from a lag of
+   about 1 day: the envelope trails the coupling by ~24–26 h (SCN1, 3), consistent with single-cell amplitude
+   relaxation.
+2. The proxy loses mainly in lobe and core/shell detail: SCN1 shell resynchronisation is too slow, SCN2 post-washout
+   lobe R is ~0.85 against ~0.95, and SCN3 R drifts late because P declines.
+3. The envelope-to-coupling mapping is not universal. Free β spans 0.3–4.1, P0 and lag hit their bounds, and the
+   shared-β profile rises monotonically from 1.5 upward, so it is not a calibrated readout across slices.
+4. Robust across all models: post-washout K_cs is weak (0.015–0.15 rad/h), and the post-washout absolute coupling
+   level agrees.
+5. SCN4 stays degenerate (K_cc → 0, K_cs carries the coupling).
+
+## 31. Lobe asymmetry of shell desynchronisation under TTX (2026-11-30, `scn_lobe_dephasing.py`; `coreshell4/lobe_dephasing/`)
+
+**Question:** in SCN1 and SCN3, the shells of lobe A and B desynchronise differently under TTX. Is that set by
+frequencies or by residual coupling, and does it justify a lobe-specific coupling parameter?
+
+**Late-TTX shell R, lobe A / lobe B** (last 2 days before washout):
+
+| | data | tr fit | ρ = 0 during TTX | linear drift of measured cells |
+|---|---|---|---|---|
+| SCN1 | 0.14 / 0.61 | 0.34 / 0.40 | 0.31 / 0.36 | 0.24 / 0.46 |
+| SCN2 | 0.37 / 0.13 | 0.27 / 0.25 | 0.23 / 0.22 | 0.41 / 0.24 |
+| SCN3 | 0.32 / 0.09 | 0.23 / 0.21 | 0.23 / 0.20 | 0.29 / 0.07 |
+
+1. **The OA model cannot produce lobe asymmetry.** Each shell is one Lorentzian, and the fitted widths are nearly equal
+   across lobes:
+
+   | | SCN1 | SCN2 | SCN3 |
+   |---|---|---|---|
+   | period half-width, lobe A / B (h) | 0.66 / 0.57 | 0.73 / 0.73 | 1.05 / 1.11 |
+
+   Residual TTX coupling is irrelevant: the fit and the ρ = 0 run are almost identical.
+2. **Linear drift of the measured cells gets the direction right in all three slices.** This uses the measured phase
+   at TTX onset plus the measured TTX frequency, with no coupling. It is partly circular, because the TTX frequencies
+   are slopes of those same phases. Still, it shows that uncoupled drift of these particular cells is enough.
+3. **Where the asymmetry comes from.** Two finite-sample sources:
+   - The frequency sample itself (SCN2: from synchrony, A 0.42 vs B 0.24).
+   - Which cells happen to lead or lag at TTX onset (SCN1, SCN3).
+
+   The measured arrangement is typical under within-shell shuffling of frequencies (percentile of TTX-mean R: SCN1 B
+   7 %, all others 15–87 %). The phase–frequency correlation at onset is weak (|r| ≤ 0.14).
+4. **Lobe-specific TTX-coupling scan** (coupling into one lobe scaled by s):
+   - SCN1 shell B RMSE falls 0.20 → 0.05 at s = 8.
+   - SCN2 and SCN3 prefer stronger coupling in lobe A instead.
+
+   A lobe parameter would therefore absorb finite-N realisations. The only candidate for genuine residual coupling is
+   SCN1 shell B (mid-TTX bump; data 0.61 vs linear drift 0.43 late).
+
+**Conclusion:** with n = 21–48 cells per shell, the lobe asymmetry under TTX is a finite-size effect of the
+frequency sample and phase arrangement. It is not evidence for lobe-specific coupling.
+
+**Proposed next step:** a finite-N predictive band. Simulate the fitted model microscopically with the actual cell
+counts and frequencies sampled from the mixtures, and check whether the data lie inside the distribution of shell R(t)
+and lobe asymmetries. Optionally, add a finite-N variance term to the ensemble errors in the loss.
+
+## 32. Finite-N predictive band, and a correction to §31 (2026-11-30, `scn_finite_n_band.py`; `coreshell4/finite_n/`)
+
+**Method:** the tr v2 fit simulated microscopically with the real cell counts, 1000 realisations. Frequencies are drawn
+from the fitted mixtures, initial phases from the OA state, and the onset damping is implemented as fixed Cauchy phase
+drifts per cell. Observables are ceiling-scaled.
+
+**Percentile of the data's TTX-mean R within the realisations:**
+
+| | core A | shell A | core B | shell B | late shell asymmetry A − B |
+|---|---|---|---|---|---|
+| SCN1 | 6 | 7 | 99 | 97 | 0 |
+| SCN2 | 99 | 81 | 10 | 3 | 91 |
+| SCN3 | 11 | 79 | 99 | 21 | 97 |
+
+Slice R lies inside the 5–95 % band for 81–98 % of the TTX window.
+
+**Correction to §31:** shells alone are roughly consistent with finite N, but the cores are not. They have 80–190
+cells, so their bands are narrow, and one lobe's core sits at the 99th percentile in every slice. In SCN1 and SCN2 the
+whole lobe deviates, core and shell in the same direction:
+- SCN1: lobe B more coherent than the model, lobe A less.
+- SCN2: lobe A more coherent, lobe B less.
+
+That is a real lobe asymmetry, not a finite-size effect. The slice-level fit hides it by splitting the decline evenly
+across lobes.
+
+**Where it comes from:**
+- **SCN1:** with ρ = 0 the model is symmetric (TTX-mean cores 0.39 / 0.40, against data 0.41 / 0.58), so the
+  frequencies do not explain it. Under TTX, core coupling K_cc ρ ≈ 0.008 rad/h is comparable to the frequency spread.
+  A lobe-specific TTX coupling scale (A ×0.25, B ×4) lowers the TTX-window ensemble RMSE from 0.140 to 0.100 and fixes
+  the cores (0.41 / 0.63).
+- **SCN2:** the mixtures are already asymmetric (core half-width A 0.62 h, B 1.21 h; ρ = 0 cores 0.37 / 0.24). Scaling
+  A ×4, B ×0.25 gives 0.134 → 0.109 and fixes the cores, but not shell B.
+- **SCN3:** the pattern is crossed (core B and shell A high), so lobe scaling barely helps (0.098 → 0.093).
+
+**Implication:** one lobe-specific TTX block parameter is justified by SCN1 (and partly SCN2). It cannot explain SCN3.
+The scan optimum sits at the grid edges (0.25, 4).

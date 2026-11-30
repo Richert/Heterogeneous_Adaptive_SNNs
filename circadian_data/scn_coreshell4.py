@@ -19,7 +19,8 @@ scn_deconvolution.fit_mixture) — no width factors, no noise term: the frequenc
   relaxation from f_wash to f_post with τ_post = TAU_POST after washout.
 Models: "base" (9 parameters: K_cc, K_cs, K_ss, ε, α, f_ttx, u_rec, f_wash, f_post);
         "tr" = base + a TTX-onset dephasing transient γ_tr(t) = g_tr e^{−(t − t_ttx)/τ_tr} (t ≥ t_ttx), shared by all
-        components (11 parameters) — an explicitly labelled extra TTX effect, used only if base fails.
+        components (11 parameters) — an explicitly labelled extra TTX effect, used only if base fails;
+        "trl" = tr + λ, lobe-specific TTX block f_ttx,A/B = f_ttx λ^{∓1/2} (12 parameters; SCN_REVIEW §32).
 
 Targets (cached, coreshell4/scn<i>_target4.npz): R(t) of the four ensembles and of the slice, the core–shell phase
 difference per lobe, measurement ceilings c_e(t) per ensemble (perfectly synchronised synthetic traces through the same
@@ -62,18 +63,21 @@ CPD = 24 / (2 * np.pi)
 PAR = dict(K_cc=(1e-3, 5.0, "log"), K_cs=(1e-3, 5.0, "log"), K_ss=(1e-4, 5.0, "log"), eps=(0.0, EPS_MAX, "lin"),
            alpha=(-0.6, 0.6, "lin"), f_ttx=(1e-4, 1.0, "log"), u_rec=(0.0, 1.0, "lin"), f_wash=(0.02, 5.0, "log"),
            f_post=(0.02, 10.0, "log"), g_tr=(1e-5, 0.3, "log"), tau_tr=(1.0, 72.0, "log"),
-           beta=(0.3, 10.0, "log"), P0=(0.0, 0.5, "lin"), lag=(0.0, 48.0, "lin"))
+           beta=(0.3, 10.0, "log"), P0=(0.0, 0.5, "lin"), lag=(0.0, 48.0, "lin"), lam=(1e-2, 1e2, "log"))
 BASE = ("K_cc", "K_cs", "K_ss", "eps", "alpha", "f_ttx", "u_rec", "f_wash", "f_post")
 # PROXY-DRIVEN coupling (2026-11-30): ρ(t) = max((P(t + lag) − P0) / (1 − P0), RHO_MIN)^β, P = the slice's median
 # noise-corrected relative single-cell envelope (scn_coupling_proxy; 1 before TTX). Replaces f_ttx, u_rec, f_wash, f_post.
 PX = ("K_cc", "K_cs", "K_ss", "eps", "alpha", "beta", "P0", "lag")
 BETA_GRID = (1.5, 2.0, 3.0, 4.0, 6.0)                       # shared-β profile: β fixed, the rest fitted per slice
 RHO_MIN = 1e-4
-MODELS = dict(base=BASE, tr=BASE + ("g_tr", "tau_tr"), px=PX, pxtr=PX + ("g_tr", "tau_tr"))
+# LOBE-SPECIFIC TTX block (2026-11-30, trl = tr + λ): residual coupling under TTX f_ttx,A = f_ttx/√λ, f_ttx,B = f_ttx·√λ;
+# each lobe ramps from its own block level to the shared f_wash; pre-TTX and post-washout coupling are shared.
+MODELS = dict(base=BASE, tr=BASE + ("g_tr", "tau_tr"), trl=BASE + ("g_tr", "tau_tr", "lam"), px=PX,
+              pxtr=PX + ("g_tr", "tau_tr"))
 for _b in BETA_GRID:
     MODELS[f"pxtr_b{_b:g}"] = tuple(k for k in PX if k != "beta") + ("g_tr", "tau_tr", f"fix:beta={_b:g}")
 START = dict(K_cc=0.3, K_cs=0.15, K_ss=0.05, eps=0.05, alpha=0.0, f_ttx=0.05, u_rec=0.8, f_wash=1.5, f_post=0.8,
-             g_tr=0.01, tau_tr=12.0, beta=2.5, P0=0.1, lag=6.0)
+             g_tr=0.01, tau_tr=12.0, beta=2.5, P0=0.1, lag=6.0, lam=1.0)
 _PROXY = {}
 
 
@@ -222,14 +226,20 @@ def f_post_eff(p, i, wash):
     return float(np.median(rho_proxy(p, i, t)))
 
 
-def rho_t(p, tg, ttx, wash):
-    tr = t_rec(p, ttx, wash); r = np.ones_like(tg)
-    r[(tg >= ttx) & (tg < tr)] = p["f_ttx"]
+def rho_t(p, tg, ttx, wash, f_ttx=None):
+    tr = t_rec(p, ttx, wash); r = np.ones_like(tg); ft = p["f_ttx"] if f_ttx is None else f_ttx
+    r[(tg >= ttx) & (tg < tr)] = ft
     a = (tg >= tr) & (tg < wash)
-    r[a] = p["f_ttx"] + (p["f_wash"] - p["f_ttx"]) * (tg[a] - tr) / max(wash - tr, 1e-9)
+    r[a] = ft + (p["f_wash"] - ft) * (tg[a] - tr) / max(wash - tr, 1e-9)
     b = tg >= wash
     r[b] = p["f_post"] + (p["f_wash"] - p["f_post"]) * np.exp(-(tg[b] - wash) / TAU_POST)
     return r
+
+
+def rho_lobes(p, tg, ttx, wash):
+    """(len(tg), 2) coupling multiplier of lobe A, B in model trl: λ splits the TTX block level f_ttx λ^{∓1/2}."""
+    sq = np.sqrt(p["lam"])
+    return np.stack([rho_t(p, tg, ttx, wash, p["f_ttx"] / sq), rho_t(p, tg, ttx, wash, p["f_ttx"] * sq)], axis=1)
 
 
 def coupling_matrix(p):
@@ -250,6 +260,8 @@ def simulate(p, i):
     t0, t1 = int(ti[0]), int(ti[-1]); n = t1 - t0; sub = int(round(1 / DT))
     tgr = t0 + 0.5 * DT * np.arange(2 * n * sub + 1)
     rg = rho_any(p, i, tgr, float(g["ttx"]), float(g["wash"]))
+    if "lam" in p:
+        rg = rho_lobes(p, tgr, float(g["ttx"]), float(g["wash"]))[:, ce // 2]   # (time, M): lobe of each component
     gtr = np.where(tgr >= float(g["ttx"]), p.get("g_tr", 0.0) * np.exp(-np.clip(tgr - float(g["ttx"]), 0, None) /
                                                                        p.get("tau_tr", 1.0)), 0.0)
     lin = 1j * Om - De
@@ -361,7 +373,7 @@ def figure(slices, models):
     set_prl_style("pnas")
     fig, ax = plt.subplots(4, len(slices), figsize=(PNAS_DOUBLE, 6.4), sharex="col", squeeze=False,
                            gridspec_kw=dict(hspace=0.15, wspace=0.3, left=0.07, right=0.99, top=0.95, bottom=0.07))
-    col = dict(core="#08519c", shell="#e6550d"); ls = dict(base="-", tr="--", px=":", pxtr="-.")
+    col = dict(core="#08519c", shell="#e6550d"); ls = dict(base="-", tr="--", trl="-", px=":", pxtr="-.")
     for k, i in enumerate(slices):
         g, tg, model, prep, z0, ti = context(i)
         td = np.arange(int(g["T"])) / 24
