@@ -30,7 +30,9 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_HERE, os.path.join(_HERE, "..", "shared")]
 import data_paths as dp
 from prl_style import set_prl_style as _set_prl_style
-from prl_style import panel_label
+from prl_style import panel_label, pnas_panel_label, PNAS_SINGLE
+PNAS = "--pnas" in sys.argv                 # PNAS manuscript version: sans-serif preset, A-F labels, 8.7 cm
+MS_FIGURES = "/home/rgast/OneDrive/manuscripts/PRL_2026/LMMF/figures"
 # ---------------------------------------------------------------------------
 import os
 
@@ -65,11 +67,12 @@ NORM = TwoSlopeNorm(vmin=0.0, vcenter=1.0, vmax=HMAX)
 H_SWEEP = [1.4, 1.0, 0.7, 0.5]
 
 
-set_prl_style = functools.partial(_set_prl_style, "prl",
+set_prl_style = functools.partial(_set_prl_style, "pnas" if PNAS else "prl",
                                  **{"axes.titlesize": 7.5, "legend.fontsize": 5.5})
 
 
-_panel_label = functools.partial(panel_label, dx=-16, dy=5)
+_panel_label = (functools.partial(pnas_panel_label, dx=-16, dy=4) if PNAS
+                else functools.partial(panel_label, dx=-16, dy=5))
 
 
 def mixture(x, w, Om, De):
@@ -94,8 +97,9 @@ def plot_fit(ax, fit):
     ax.plot(gx, comp.sum(axis=1), color=C_FIT, lw=1.4, zorder=3)
     ax.set_xlim(gx[0], gx[-1]); ax.set_yticks([])
     ax.set_xlabel(r"frequency $\omega$", labelpad=1); ax.set_ylabel(r"$\rho(\omega)$", labelpad=2)
-    ax.legend(handles=[Line2D([0], [0], color=C_FIT, lw=1.4, label="Lorentzian fit")],
-              loc="upper right", fontsize=5.5)
+    if not PNAS:
+        ax.legend(handles=[Line2D([0], [0], color=C_FIT, lw=1.4, label="Lorentzian fit")],
+                  loc="upper right", fontsize=5.5)
 
 
 def plot_sweep(ax, fit):
@@ -153,8 +157,9 @@ def plot_1d(ax, lumped, env):
     ax.axvline(1.0, color="0.6", ls=":", lw=0.8, zorder=1)
     ax.text(0.995, 0.45, "data fit", transform=ax.get_xaxis_transform(), rotation=90,
             ha="right", va="center", color="0.5", fontsize=5.0)
-    ax.text(0.03, 0.70, "synchronized", transform=ax.transAxes, fontsize=5.5, color="0.35")
-    ax.text(0.80, 0.12, "asynchronous", transform=ax.transAxes, fontsize=5.5, color="0.35", ha="right")
+    if not PNAS:
+        ax.text(0.03, 0.70, "synchronized", transform=ax.transAxes, fontsize=5.5, color="0.35")
+        ax.text(0.80, 0.12, "asynchronous", transform=ax.transAxes, fontsize=5.5, color="0.35", ha="right")
     ax.set_xlim(0.4, 1.04); ax.set_ylim(-0.03, 0.90)
     ax.set_xlabel(r"heterogeneity $h$", labelpad=1)
     ax.set_ylabel(r"phase coherence $R$", labelpad=2)
@@ -163,8 +168,10 @@ def plot_1d(ax, lumped, env):
     ax.legend(handles=[
         Line2D([0], [0], color=C_BR, lw=1.4, label="fixed point"),
         Line2D([0], [0], color=C_OSC, lw=1.4, label="torus"),
-        Line2D([0], [0], marker="o", color="0.2", lw=0, markerfacecolor="none", label="fold"),
-        Line2D([0], [0], marker="s", color="0.2", lw=0, markerfacecolor="none", label="Hopf"),
+        Line2D([0], [0], marker="o", color="0.2", lw=0, markerfacecolor="none", label="fold",
+               markersize=np.sqrt(15), markeredgewidth=0.9),        # = the scatter markers (s=15, lw 0.9)
+        Line2D([0], [0], marker="s", color="0.2", lw=0, markerfacecolor="none", label="Hopf",
+               markersize=np.sqrt(15), markeredgewidth=0.9),
     ], loc="upper center", fontsize=5.0, handlelength=1.2, borderaxespad=0.2, ncol=2, columnspacing=1.0)
 
 
@@ -282,8 +289,8 @@ def plot_hK(ax, d, reg=None, lk=None):
     ax.text(1.29, d["K_fix"], " K=1", ha="right", va="bottom", fontsize=5.0, color=ac, path_effects=st)
     ax.scatter([1.0], [float(d["K_fix"])], marker="*", s=28, color="0.3", zorder=6,
                edgecolors="w" if lk is not None else "none", linewidths=0.4)   # data fit (h=1, K=1)
-    ax.annotate("data", xy=(1.0, float(d["K_fix"])), xytext=(-3, 2), textcoords="offset points",
-                ha="right", va="bottom", fontsize=5.0, color=ac, path_effects=st)
+    ax.annotate("data", xy=(1.0, float(d["K_fix"])), xytext=(0, -4) if PNAS else (-3, 2),
+                textcoords="offset points", ha="center" if PNAS else "right", va="top" if PNAS else "bottom", fontsize=5.0, color=ac, path_effects=st)
     ax.set_xlim(*xlim); ax.set_ylim(*ylim)
     ax.set_xlabel(r"heterogeneity $h$", labelpad=1)
     ax.set_ylabel(r"coupling $K$", labelpad=2)
@@ -306,11 +313,11 @@ def plot_DC(ax, d, reg=None, lk=None):
     ac, st = _annot_style(lk)
     ax.scatter([1.0], [1.0], marker="*", s=28, color="0.3", zorder=6,
                edgecolors="w" if lk is not None else "none", linewidths=0.4)   # data fit (h=1)
-    ax.annotate("data", xy=(1.0, 1.0), xytext=(-3, -2), textcoords="offset points",
-                ha="right", va="top", fontsize=5.0, color=ac, path_effects=st)
+    ax.annotate("data", xy=(1.0, 1.0), xytext=(0, -4) if PNAS else (-3, -2), textcoords="offset points",
+                ha="center" if PNAS else "right", va="top", fontsize=5.0, color=ac, path_effects=st)
     ax.set_xlim(*xlim); ax.set_ylim(*ylim)
     ax.set_xlabel(r"width scaling $h_\Delta$", labelpad=1)
-    ax.set_ylabel(r"centre spread $h_{\bar\omega}$", labelpad=2)
+    ax.set_ylabel(("center" if PNAS else "centre") + r" spread $h_{\bar\omega}$", labelpad=2)
     if lk is None:                                    # with the heatmap the cluster counts label the regions
         ax.text(0.04, 0.10, "synchronized", transform=ax.transAxes, fontsize=5.5, color="0.4")
         ax.text(0.40, 0.88, "asynchronous", transform=ax.transAxes, fontsize=5.5, color="0.4")
@@ -346,7 +353,7 @@ def main():
     twoknob = np.load(TWOKNOB_NPY, allow_pickle=True).item()
 
     env = np.load(ENV_NPZ, allow_pickle=False)
-    fig = plt.figure(figsize=(3.4, 6.3), layout="constrained")
+    fig = plt.figure(figsize=(PNAS_SINGLE if PNAS else 3.4, 6.3), layout="constrained")
     fig.set_constrained_layout_pads(w_pad=0.005, h_pad=0.02, wspace=0.015, hspace=0.10)
     gs = fig.add_gridspec(4, 2, height_ratios=[1.0, 0.82, 0.82, 1.0])
     a = fig.add_subplot(gs[0, 0]); b = fig.add_subplot(gs[0, 1])
@@ -375,11 +382,12 @@ def main():
     for ax, letter in zip([a, b, c, d, e, f], "abcdef"):
         _panel_label(ax, letter)
 
-    out = os.path.join(_HERE, "kmo_heterogeneity_figure" + ("_locking" if use_lock else "")
-                       + ("_all" if use_lock and BG_KEY == "ell" else ""))
-    fig.savefig(out + ".png", dpi=300, bbox_inches="tight")
-    fig.savefig(out + ".svg", bbox_inches="tight")
-    print(f"[saved] {os.path.basename(out)}.{{png,svg}}")
+    out = os.path.join(MS_FIGURES if PNAS else _HERE, "kmo_heterogeneity_figure" + ("_locking" if use_lock else "")
+                       + ("_all" if use_lock and BG_KEY == "ell" else "") + ("_pnas" if PNAS else ""))
+    exts = ("png", "pdf", "svg") if PNAS else ("png", "svg")
+    for ext in exts:
+        fig.savefig(out + "." + ext, dpi=300, bbox_inches="tight")
+    print(f"[saved] {out}.{{{','.join(exts)}}}")
 
 
 if __name__ == "__main__":

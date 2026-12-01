@@ -5,15 +5,15 @@ SCN paper figures (two-column PNAS; SCN1–4, example slice SCN1), one version p
 Figure "fits" (scn_fits_<model>): what we extract from the data and that it explains the measured coherence
   A  example cell of SCN1: provided trace, epoch-wise baseline and peaks; slice coherence R(t) with the measurement
      ceiling c(t)  (scn_processing_slides, scn_targets)
-  B  TTX frequency distributions SCN1–4: histogram, naive noise-floor Lorentzian-mixture fit, 95 % bootstrap band,
-     M* and its bootstrap support  (scn_deconvolution fits.json, epoch peaks)
-  C  core/shell geometry: SCN1 cell map (TTX frequency) with the core → shell axis; cross-validated R² of the centred
-     radial vs mirror-symmetric planar / offset-radial models, all slices  (scn_core_shell_geometry.json)
-  D  core vs shell TTX-frequency distributions per slice (noise-floor fits)  (scn_coreshell4 targets, geometry json)
-  E  SCN1 coherence fit (four-ensemble model): core / shell R of both lobes and the shell − core phase difference,
+  B  core/shell geometry: SCN1 cell map (TTX frequency) with the core/shell boundary of each lobe (level set of the
+     fitted split coordinate) and the core direction; cross-validated R² of the centred radial vs mirror-symmetric
+     planar / offset-radial models, all slices  (scn_core_shell_geometry.json)
+  C  core vs shell TTX-frequency distributions per slice (noise-floor fits)  (scn_coreshell4 targets, geometry json)
+  D  SCN1 coherence fit (four-ensemble model): core / shell R of both lobes and the shell − core phase difference,
      data vs c|Z|  (coreshell4/scn1_<model>_v2_fit.npy)
-  F  fit quality per slice: RMSE of slice, core and shell R
-  G  fitted couplings per slice before TTX and after washout (K_cc, K_cs, K_ss), near-optimum ranges, TTX block
+  E  fit quality per slice: RMSE of slice, core and shell R
+  F  fitted couplings per slice before TTX and after washout (K_cc, K_cs, K_ss), near-optimum ranges, TTX block
+  (the former panel B, whole-slice TTX distributions with bootstrap bands, is dropped: C shows them split by region)
 Figure "dynamics" (scn_dynamics_<model>): dynamical consequences of the measured core/shell distributions
   A  four-ensemble network schematic (arrow widths ∝ log fitted post-washout couplings of SCN1; light → cores)
   B  SCN1: R of cores and shells vs the coupling scale x = κ/κ_c (sweep; PyCoBi locked branch, SNIC fold; fitted x)
@@ -60,20 +60,43 @@ def save(fig, name):
     plt.close(fig)
 
 
+def core_boundary(a, d, gr, GE, n=300):
+    """Draw each lobe's core/shell boundary: the level set of the fitted split coordinate (planar: a line; offset
+    radial: a circle arc) at the lobe's split quantile, restricted to the convex hull of that lobe's cells."""
+    best = gr["best"]; pr = gr[best]["params"]
+    xl, yl, ex, ey = GE.frame(d)
+    coord_of = (lambda u, v: np.cos(pr["phi"]) * u + np.sin(pr["phi"]) * v) if best == "Pm" else \
+        (lambda u, v: np.hypot(u - pr["a"], v - pr["b"]))
+    coord = coord_of(xl, yl)
+    lo, hi = d["xy"].min(0), d["xy"].max(0); pad = 0.05 * (hi - lo)
+    X, Y = np.meshgrid(np.linspace(lo[0] - pad[0], hi[0] + pad[0], n), np.linspace(lo[1] - pad[1], hi[1] + pad[1], n))
+    P = np.column_stack([X.ravel(), Y.ravel()])
+    for L, s in ((0, -1.0), (1, 1.0)):
+        m = d["lobe"] == L; v = d["xy"][m] - d["cen"][L]; rms = np.sqrt(np.mean(np.sum(v ** 2, 1)))
+        w = P - d["cen"][L]
+        C = coord_of(s * (w @ ex) / rms, (w @ ey) / rms)
+        q = np.quantile(coord[m], pr["q"])
+        from scipy.spatial import ConvexHull
+        from matplotlib.path import Path as _P
+        hull = d["xy"][m][ConvexHull(d["xy"][m]).vertices]
+        valid = _P(hull).contains_points(P)                                     # inside the lobe's convex hull
+        a.contour(X, Y, np.ma.masked_where(~valid, C).reshape(X.shape), levels=[q], colors="k", linewidths=0.9, linestyles="solid",
+                  zorder=4)
+
+
 # ─── figure: fits ────────────────────────────────────────────────────────────────────────────────
 def fig_fits(model):
     import scn_targets as TG, scn_common as S, scn_epoch_processing as EP
     import scn_processing_slides as SP, scn_coreshell4 as C4
     import scn_coreshell_frequency as CF, scn_coreshell_geometry as GE
     set_prl_style("pnas")                                 # after the imports (scn_processing_slides sets rcParams)
-    fits = json.load(open(MP("deconvolution", "fits.json")))["epoch"]
     geo = json.load(open(MP("writeup", "scn_core_shell_geometry.json")))["slices"]
-    fig = plt.figure(figsize=(PNAS_DOUBLE, 8.3))
-    gs = GridSpec(4, 1, figure=fig, height_ratios=(0.9, 0.85, 0.95, 1.0), hspace=0.62, left=0.07, right=0.965,
-                  top=0.975, bottom=0.05)
+    fig = plt.figure(figsize=(PNAS_DOUBLE, 6.4))
+    gs = GridSpec(3, 1, figure=fig, height_ratios=(0.9, 0.95, 1.0), hspace=0.62, left=0.07, right=0.965,
+                  top=0.97, bottom=0.065)
     r1 = gs[0].subgridspec(1, 3, wspace=0.32, width_ratios=(1.3, 1.0, 1.15))
-    r2 = gs[1].subgridspec(1, 4, wspace=0.25); r3 = gs[2].subgridspec(1, 4, wspace=0.25)
-    r4 = gs[3].subgridspec(1, 4, wspace=0.45, width_ratios=(1.3, 0.7, 0.9, 1.1))
+    r3 = gs[1].subgridspec(1, 4, wspace=0.25)
+    r4 = gs[2].subgridspec(1, 4, wspace=0.45, width_ratios=(1.3, 0.7, 0.9, 1.1))
     # A: example cell and coherence
     g = TG.load(EX); X, _ = S.load(EX); T = int(g["T"]); td = np.arange(T) / 24
     k = SP.example_cell(g, X); x = X[:, g["cells"][k]]
@@ -95,13 +118,12 @@ def fig_fits(model):
     a.plot(td, g["c"], color="0.5", ls=":", lw=0.9, label="ceiling c(t)")
     a.plot(td, g["R"], color="k", lw=1.0, label=f"SCN{EX} coherence R(t)")
     a.set_ylim(0, 1.02); a.set_xlabel("time (days)"); a.set_ylabel("R"); a.legend(frameon=False, fontsize=5)
-    # C (map) in row 1, col 3
+    # B (map) in row 1, col 3
     d = CF.slice_data(EX); xl, yl, ex, ey = GE.frame(d); gr = geo[str(EX)]
     a = fig.add_subplot(r1[2])
     sc = a.scatter(d["xy"][:, 0], d["xy"][:, 1], c=d["f"] - np.median(d["f"]), cmap="RdBu_r", vmin=-0.08, vmax=0.08,
                    s=2.5, lw=0)
-    tg = C4.load_targets(EX); core = np.isin(tg["ens"], (0, 2))
-    a.scatter(d["xy"][core, 0], d["xy"][core, 1], s=7, facecolors="none", edgecolors="k", lw=0.2)
+    core_boundary(a, d, gr, GE)
     u = np.array(gr["core_dir"]); half = 0.55 * np.ptp(d["xy"], axis=0).max()
     for L, s_ in ((0, -1.0), (1, 1.0)):
         v = s_ * u[0] * ex + u[1] * ey
@@ -110,27 +132,11 @@ def fig_fits(model):
     mid = 0.5 * (d["xy"].max(0) + d["xy"].min(0))
     a.set_xlim(mid[0] - half, mid[0] + half); a.set_ylim(mid[1] + half * 0.75, mid[1] - half * 0.75)
     a.set_aspect("equal"); a.set_xticks([]); a.set_yticks([])
-    a.set_title(f"SCN{EX}: circles = core, arrows → core", fontsize=6)
+    a.set_title(f"SCN{EX}: core/shell boundary, arrows → core", fontsize=6)
     cb = fig.colorbar(sc, ax=a, fraction=0.045, pad=0.02, ticks=[-0.08, 0, 0.08])
     cb.ax.set_yticklabels(["−.08", "0", "+.08"]); cb.set_label("TTX f − median (c/d)", fontsize=5.5)
-    pnas_panel_label(a, "C", dx=-6)
-    # B: TTX distributions
-    import scn_frequency_figure as FF
-    for kk, i in enumerate(SL):
-        a = fig.add_subplot(r2[kk]); F = fits[str(i)]["naive"]; f0 = F["0"]
-        fr = FF.analyse(i, "epoch")["f"]["ttx"]; fr = fr[np.isfinite(fr)]
-        a.hist(fr, bins=np.linspace(0.75, 1.25, 41), density=True, color="0.85", lw=0)
-        P = np.array([lor(F[b]) for b in F if b != "0"])
-        a.fill_between(GX, np.percentile(P, 2.5, 0), np.percentile(P, 97.5, 0), color="#b2182b", alpha=0.25, lw=0)
-        a.plot(GX, lor(f0), color="#b2182b", lw=1.0)
-        Ms = np.array([F[b]["M"] for b in F if b != "0"])
-        a.set_title(f"SCN{i}", fontsize=6.5, fontweight="bold")
-        a.text(0.03, 0.95, f"M* = {f0['M']}\n({np.mean(Ms == f0['M']):.0%})", transform=a.transAxes,
-               va="top", fontsize=5.5)
-        a.set_xlim(0.75, 1.25); a.set_yticks([]); a.set_xlabel("TTX frequency (c/d)")
-        if kk == 0:
-            a.set_ylabel("density"); pnas_panel_label(a, "B", dx=-12)
-    # D: core vs shell distributions (+ CV R² bars in the last column of row 3 → use row 3 cols 0-2 + bars?)
+    pnas_panel_label(a, "B", dx=-6)
+    # C: core vs shell distributions
     for kk, i in enumerate(SL):
         a = fig.add_subplot(r3[kk]); tg = C4.load_targets(i); gi = geo[str(i)]
         for gname, col, m in (("core", C_CORE, np.isin(tg["ens"], (0, 2))), ("shell", C_SHELL, np.isin(tg["ens"], (1, 3)))):
@@ -142,8 +148,8 @@ def fig_fits(model):
         a.set_title(f"SCN{i}", fontsize=6.5, fontweight="bold")
         a.legend(frameon=False, fontsize=5, loc="upper right", handlelength=1)
         if kk == 0:
-            a.set_ylabel("density"); pnas_panel_label(a, "D", dx=-12)
-    # E: SCN1 coherence fit
+            a.set_ylabel("density"); pnas_panel_label(a, "C", dx=-12)
+    # D: SCN1 coherence fit
     r = np.load(MP("coreshell4", f"scn{EX}_{model}_v2_fit.npy"), allow_pickle=True).item()
     tg = C4.load_targets(EX); tt = r["ti"] / 24
     e_ = r4[0].subgridspec(2, 1, hspace=0.12)
@@ -164,8 +170,8 @@ def fig_fits(model):
                       plt.Line2D([], [], color="0.4", lw=0.5, label="data"),
                       plt.Line2D([], [], color="0.4", lw=1.1, label="model")], frameon=False, fontsize=5,
              loc="lower left", ncol=2)
-    pnas_panel_label(a, "E", dx=-22)
-    # F: fit quality
+    pnas_panel_label(a, "D", dx=-22)
+    # E: fit quality
     a = fig.add_subplot(r4[1]); xs = np.arange(len(SL))
     R = {i: np.load(MP("coreshell4", f"scn{i}_{model}_v2_fit.npy"), allow_pickle=True).item() for i in SL}
     for dx, lab, col, val in ((-0.25, "slice", "k", lambda q: q["rmse_g"]),
@@ -173,16 +179,16 @@ def fig_fits(model):
                               (0.25, "shells", C_SHELL, lambda q: np.mean([q["rmse_e"][1], q["rmse_e"][3]]))):
         a.bar(xs + dx, [val(R[i]) for i in SL], width=0.24, color=col, label=lab)
     a.set_xticks(xs); a.set_xticklabels([f"SCN{i}" for i in SL], fontsize=5.5); a.set_ylabel("RMSE of R")
-    a.legend(frameon=False, fontsize=5); pnas_panel_label(a, "F", dx=-22)
-    # C bars: CV R² of geometry models
+    a.legend(frameon=False, fontsize=5); pnas_panel_label(a, "E", dx=-22)
+    # B bars: CV R² of geometry models
     a = fig.add_subplot(r4[2])
     for j, (m_, col, lab) in enumerate((("R0", "0.6", "centred radial"), ("Pm", "#2166ac", "mirror planar"),
                                         ("Rm", "#b2182b", "offset radial"))):
         a.bar(xs + (j - 1) * 0.26, [geo[str(i)][m_]["cv_r2"] for i in SL], width=0.25, color=col, label=lab)
     a.axhline(0, color="0.5", lw=0.5); a.set_xticks(xs); a.set_xticklabels([f"SCN{i}" for i in SL], fontsize=5.5)
     a.set_ylabel("cross-validated R²"); a.legend(frameon=False, fontsize=5, loc="upper left")
-    a.set_title("core/shell geometry (C)", fontsize=6)
-    # G: couplings
+    a.set_title("core/shell geometry (B)", fontsize=6)
+    # F: couplings
     a = fig.add_subplot(r4[3])
     ident = [i for i in SL if i != 4]                     # SCN4: homogeneous, couplings not identifiable
     for j, (kk_, col, lab) in enumerate((("K_cc", C_CORE, "core→core"), ("K_cs", "#7f2704", "core→shell"),
@@ -200,7 +206,7 @@ def fig_fits(model):
     a.legend(frameon=False, fontsize=4.8, loc="lower left", ncol=1, handletextpad=0.2)
     a.text(0.98, 0.02, "filled: before TTX\nopen: after washout", transform=a.transAxes, ha="right", va="bottom",
            fontsize=5)
-    pnas_panel_label(a, "G", dx=-22)
+    pnas_panel_label(a, "F", dx=-22)
     save(fig, f"scn_fits_{model}")
 
 

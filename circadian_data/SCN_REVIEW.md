@@ -1118,3 +1118,45 @@ across lobes.
 
 **Implication:** one lobe-specific TTX block parameter is justified by SCN1 (and partly SCN2). It cannot explain SCN3.
 The scan optimum sits at the grid edges (0.25, 4).
+
+## 33. Lobe-specific TTX block, model trl (2026-11-30, server; `scn_coreshell4.py --models trl`)
+
+**Model:** trl = tr + λ, with f_ttx,A = f_ttx/√λ and f_ttx,B = f_ttx·√λ. 32 starts per slice.
+
+**Loss (×10⁻³), tr → trl:**
+
+| | SCN1 | SCN2 | SCN3 | Total |
+|---|---|---|---|---|
+| Loss | 3.54 → 2.48 | 7.34 → 5.70 | 3.14 → 2.24 | 14.0 → 10.4 (−26 %) |
+
+**Fitted λ and resulting residual coupling under TTX (lobe A / lobe B):**
+
+| | λ | f_ttx,A / f_ttx,B | Least-blocked lobe |
+|---|---|---|---|
+| SCN1 | 7.9 | 0.010 / 0.080 | B |
+| SCN2 | 0.13 | 0.137 / 0.017 | A |
+| SCN3 | 100 (at bound) | 0.0003 / 0.033 | B |
+
+The less-blocked lobe in every slice matches the core percentiles of §32. The best starts agree (SCN1 and SCN3 within
+0.1 %).
+
+**RMSE, tr → trl:**
+- Cores improve most:
+  - SCN1: core A 0.044 → 0.031, core B 0.081 → 0.055.
+  - SCN2: core A 0.072 → 0.028.
+  - SCN3: core B 0.062 → 0.036.
+- Shells change little; SCN3 shell A gets slightly worse.
+- Still missing: the SCN1 shell-B bump, and the SCN3 shell-B dip to about 0.05 (finite-N; §31–32).
+
+**Post-washout coupling:** unchanged in SCN1 and SCN2. In SCN3 the pre-TTX K_cc drops from 1.64 to 0.71 (post-washout
+K_cc 1.97 → 0.86), which would shift the downstream x_post / κ_c of SCN3.
+
+**Envelope proxy per lobe** (§29): it shows no matching lobe asymmetry under TTX:
+
+| | Proxy under TTX, cA / sA / cB / sB |
+|---|---|
+| SCN1 | 0.20 / 0.21 / 0.21 / 0.21 |
+| SCN2 | 0.23 / 0.31 / 0.19 / 0.22 |
+| SCN3 | 0.32 / 0.38 / 0.36 / 0.30 |
+
+So per-lobe proxies cannot replace λ in the px models.
