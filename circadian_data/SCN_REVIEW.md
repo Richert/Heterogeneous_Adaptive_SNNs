@@ -1242,7 +1242,14 @@ the bound from the first post-washout peak IQR).
      the regression is dominated by weakly coupled cells with large phase offsets, while R reflects the well-connected
      majority; (b) single-cell frequencies not persistent between TTX and the coupled state (period instability, TTX
      effects on period), which matters for identities but not for the distribution the LMMF uses.
-     Test of (a): the estimator split by Abel's MIC degree.
+     **Test of (a), negative** (`degree`; core receivers, core-field drive only, post-washout, MIC-matched cells,
+     slice-demeaned, bootstrap over cells): pooled IV +0.007 [−0.007, 0.021] (126 unconnected cells) vs +0.005
+     [−0.005, 0.015] (179 connected); difference [−0.021, 0.016]; no slice differs. Connected cells are as unresponsive
+     as unconnected ones, so degree heterogeneity does not explain the weak relation. Remaining readings: (b), or
+     relative phases in the coupled state organised by spatial/local coupling (the dorsal–ventral phase wave, restored
+     over days after the reset; Taylor 2017) rather than by each cell's frequency against the ensemble mean field. Either
+     way the mean field captures the population observables (R, dispersion, coupling level within ~2×) but not the
+     single-cell phase map.
   3. SCN3's coupled cells are more dispersed (IQR 2.2 h) than the model at any coupling that keeps R ≈ 0.9 (≤ 1.9 h).
   4. SCN4's strong-coupling end is irregular because its fit is degenerate (cores linked only through the shells).
 - The washout collapse itself is invisible to the within-epoch design (it happens in the interval that crosses

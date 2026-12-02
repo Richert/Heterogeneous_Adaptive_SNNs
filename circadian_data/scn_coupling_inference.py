@@ -354,6 +354,156 @@ def calib_figure():
         fig.savefig(os.path.join(OUT, f"calibration.{ext}"), dpi=250)
 
 
+def mic_degrees(i, inp):
+    """Functional-network degree (Abel 2016 MIC, README thresholds) of the four-ensemble cells; −1 if unmatched."""
+    from scipy.spatial import cKDTree
+    import scn_targets as TG, scn_coreshell_targets as CT
+    g = TG.load(i); _, locs = S.load(i); tg = C4.load_targets(i)
+    wl = np.loadtxt(os.path.join(S.RAW, "ttx_wash_trajectories", f"scn{i}_TTXwash_locs.csv"), delimiter=",")
+    M = np.loadtxt(os.path.join(S.RAW, "raw_mic_scores", f"mic_indiv_scn{i}.csv"), delimiter=",")
+    A = M > CT.MIC_THRESH[i]; np.fill_diagonal(A, False); k = A.sum(1)
+    dist, idx = cKDTree(wl).query(locs[g["cells"]][tg["idx"]].astype(float))
+    return np.where(dist < CT.MATCH_PX, k[idx], -1)
+
+
+def _slope(y, x, z=None, w=None):
+    """No-intercept slope of y on x (inputs already demeaned within slice); IV with instrument z if given."""
+    w = np.ones_like(y) if w is None else w
+    if z is None:
+        return float(np.sum(w * x * y) / np.sum(w * x * x))
+    return float(np.sum(w * z * y) / np.sum(w * z * x))
+
+
+def degree_split(slices, n_boot):
+    """Coupling into CORE cells (single regressor: core mean-field drive; K_sc ≈ 0 in the fits), post-washout
+    intervals ≥ washout + 48 h, for unconnected (MIC degree 0) vs connected (≥ 1) matched cells. If cells differ in
+    coupling, the weakly coupled ones dominate the pooled regression; then connected cells should show the larger
+    estimate. Per slice and pooled (y, x, z demeaned within slice × degree class), bootstrap over cells."""
+    rows = []
+    for i in slices:
+        inp = data_inputs(i); R = intervals(inp); Z = _iv_lags(R); deg = mic_degrees(i, inp)
+        m = (R[:, 1] == 0) & (R[:, 2] >= 7)
+        c = R[m, 0].astype(int)
+        for cell, y, x, z in zip(c, R[m, 3], R[m, 4], Z[m, 0]):
+            if deg[cell] >= 0:
+                rows.append((i, cell, int(deg[cell] > 0), deg[cell], y, x, z))
+    D = np.array(rows, float)
+    rng = np.random.default_rng(SEED)
+
+    def est(sub, w=None):
+        out = {}
+        for cls in (0, 1):
+            q = sub[sub[:, 2] == cls]; ww = None if w is None else w[sub[:, 2] == cls]
+            if q.shape[0] < 20:
+                out[cls] = (np.nan, np.nan); continue
+            y, x, z = q[:, 4].copy(), q[:, 5].copy(), q[:, 6].copy(); ok = np.isfinite(z)
+            for s in np.unique(q[:, 0]):                                  # demean within slice
+                ms = q[:, 0] == s
+                for v in (y, x):
+                    v[ms] -= v[ms].mean()
+                zz = ms & ok
+                if zz.any():
+                    z[zz] -= z[zz].mean()
+            wv = np.ones(q.shape[0]) if ww is None else ww
+            out[cls] = (_slope(y, x, w=wv), _slope(y[ok], x[ok], z[ok], wv[ok]) if ok.sum() >= 20 else np.nan)
+        return out
+
+    res = {}
+    for key in [str(i) for i in slices] + ["pooled"]:
+        sub = D if key == "pooled" else D[D[:, 0] == int(key)]
+        e = est(sub); cells = np.unique(sub[:, :2], axis=0); boot = []
+        for _ in range(n_boot):
+            pick = cells[rng.integers(0, len(cells), len(cells))]
+            cnt = {}
+            for s, c in map(tuple, pick):
+                cnt[(s, c)] = cnt.get((s, c), 0) + 1
+            w = np.array([cnt.get((r[0], r[1]), 0) for r in sub], float)
+            bo = est(sub, w); boot.append([bo[0][0], bo[0][1], bo[1][0], bo[1][1]])
+        boot = np.array(boot)
+        ci = lambda v: (np.nanpercentile(v, 2.5), np.nanpercentile(v, 97.5))
+        n_c = [int(len(np.unique(sub[sub[:, 2] == k][:, :2], axis=0))) for k in (0, 1)]
+        res[key] = dict(est=e, n_cells=n_c, n_rows=[int(np.sum(sub[:, 2] == k)) for k in (0, 1)],
+                        ci={k: [ci(boot[:, j]) for j in range(4)][k] for k in range(4)},
+                        diff_ols=ci(boot[:, 2] - boot[:, 0]), diff_iv=ci(boot[:, 3] - boot[:, 1]))
+        r = res[key]
+        print(f"{key:>6s}: unconnected ({n_c[0]} cells, {r['n_rows'][0]} intervals) OLS {e[0][0]:+.3f} "
+              f"[{r['ci'][0][0]:+.3f}, {r['ci'][0][1]:+.3f}] IV {e[0][1]:+.3f} [{r['ci'][1][0]:+.3f}, {r['ci'][1][1]:+.3f}] | "
+              f"connected ({n_c[1]}, {r['n_rows'][1]}) OLS {e[1][0]:+.3f} [{r['ci'][2][0]:+.3f}, {r['ci'][2][1]:+.3f}] IV "
+              f"{e[1][1]:+.3f} [{r['ci'][3][0]:+.3f}, {r['ci'][3][1]:+.3f}] | connected − unconnected OLS "
+              f"[{r['diff_ols'][0]:+.3f}, {r['diff_ols'][1]:+.3f}] IV [{r['diff_iv'][0]:+.3f}, {r['diff_iv'][1]:+.3f}]",
+              flush=True)
+    np.save(os.path.join(OUT, "degree_split.npy"), res, allow_pickle=True)
+    return res
+
+
+def axis_coordinate(i):
+    """Per four-ensemble cell: position along the mirror-symmetric core→shell axis of scn_coreshell_geometry (lobe
+    frame, the coordinate that defines the split; oriented so that it increases towards the shell)."""
+    import scn_coreshell_frequency as CF, scn_coreshell_geometry as GE
+    geo = json.load(open(os.path.join(S.OUT, "writeup", "scn_core_shell_geometry.json")))["slices"][str(i)]
+    d = CF.slice_data(i); xl, yl, _, _ = GE.frame(d)
+    best = geo["best"]; pr = geo[best]["params"]
+    coord = (np.cos(pr["phi"]) * xl + np.sin(pr["phi"]) * yl) if best == "Pm" else np.hypot(xl - pr["a"], yl - pr["b"])
+    return geo[best]["sign"] * coord                       # core = low coordinate if sign = +1 (C4.ensembles)
+
+
+def spatial_check(slices):
+    """What organises the within-ensemble phase map of the coupled SCN: each cell's TTX frequency (global mean-field
+    locking: faster cells lead) or its position along the core→shell axis (spatial phase wave)? Relative phase of each
+    cell to its own ensemble's (leave-one-out) mean field, circular mean over post-washout days 2–5 and over pre-TTX;
+    Spearman correlations within ensembles (ensemble-demeaned) and a joint OLS on both standardised predictors."""
+    from scipy.stats import spearmanr
+    res = {}
+    pooled = {w: [] for w in ("pre", "post")}
+    for i in slices:
+        inp = data_inputs(i); PH = phases(inp); ens = inp["ens"]; ttx, wash = inp["ttx"], inp["wash"]
+        E = np.exp(1j * PH); ok = np.isfinite(PH); E[~ok] = 0
+        om = inp["om"] * 24 / (2 * np.pi); ax_ = axis_coordinate(i)
+        assert ax_.size == ens.size
+        win = dict(pre=np.arange(max(int(np.nanmin(np.where(ok.mean(1) > 0.8)[0])), 0), ttx - 24),
+                   post=np.arange(wash + 48, min(wash + 120, PH.shape[0])))
+        r = {}
+        for w, t in win.items():
+            phi = np.full(ens.size, np.nan)
+            for c in range(ens.size):
+                m = ens == ens[c]
+                Zl = (E[t][:, m].sum(1) - E[t, c]) / np.maximum(ok[t][:, m].sum(1) - ok[t, c], 1)
+                v = np.exp(1j * PH[t, c]) * np.conj(Zl); v = v[np.isfinite(v)]
+                if v.size > 12:
+                    phi[c] = np.angle(v.mean()) * 24 / (2 * np.pi)          # h, > 0: cell leads its ensemble
+            dm = lambda a: np.concatenate([a[ens == e] - np.nanmean(a[ens == e]) for e in range(4)])
+            order = np.concatenate([np.where(ens == e)[0] for e in range(4)])
+            y, xo, xa = dm(phi), dm(om), dm(ax_)
+            g = np.isfinite(y) & np.isfinite(xo) & np.isfinite(xa)
+            rho_o, p_o = spearmanr(y[g], xo[g]); rho_a, p_a = spearmanr(y[g], xa[g])
+            Xs = np.column_stack([(xo[g] - xo[g].mean()) / xo[g].std(), (xa[g] - xa[g].mean()) / xa[g].std()])
+            b = np.linalg.lstsq(Xs, y[g] - y[g].mean(), rcond=None)[0]
+            r2 = lambda X: 1 - np.sum((y[g] - y[g].mean() - X @ np.linalg.lstsq(X, y[g] - y[g].mean(), rcond=None)[0]) ** 2) \
+                / np.sum((y[g] - y[g].mean()) ** 2)
+            r[w] = dict(n=int(g.sum()), sd_phase_h=float(np.nanstd(y[g])), rho_freq=float(rho_o), p_freq=float(p_o),
+                        rho_axis=float(rho_a), p_axis=float(p_a), beta_freq_h=float(b[0]), beta_axis_h=float(b[1]),
+                        r2_freq=float(r2(Xs[:, :1])), r2_axis=float(r2(Xs[:, 1:])), r2_both=float(r2(Xs)),
+                        phi=phi.tolist())
+            pooled[w].append(np.column_stack([y[g], (xo[g] - xo[g].mean()) / xo[g].std(),
+                                              (xa[g] - xa[g].mean()) / xa[g].std()]))
+            q = r[w]
+            print(f"SCN{i} {w:4s} (n {q['n']}, within-ensemble phase SD {q['sd_phase_h']:.2f} h): ρ(phase, freq) "
+                  f"{q['rho_freq']:+.2f} (p {q['p_freq']:.1g}) | ρ(phase, axis→shell) {q['rho_axis']:+.2f} "
+                  f"(p {q['p_axis']:.1g}) | joint β freq {q['beta_freq_h']:+.2f} h, axis {q['beta_axis_h']:+.2f} h per SD | "
+                  f"R² freq {q['r2_freq']:.3f}, axis {q['r2_axis']:.3f}, both {q['r2_both']:.3f}", flush=True)
+        phis = [np.array(r[w]["phi"]) for w in ("pre", "post")]; gg = np.isfinite(phis[0]) & np.isfinite(phis[1])
+        r["rho_pre_post"] = float(spearmanr(phis[0][gg], phis[1][gg])[0])
+        print(f"SCN{i}: persistence of the phase map pre-TTX → post-washout ρ {r['rho_pre_post']:+.2f}", flush=True)
+        res[str(i)] = r
+    from scipy.stats import spearmanr as sp
+    for w in ("pre", "post"):
+        P = np.vstack(pooled[w])
+        print(f"pooled {w}: n {P.shape[0]} | ρ freq {sp(P[:, 0], P[:, 1])[0]:+.2f} (p {sp(P[:, 0], P[:, 1])[1]:.1g}) | "
+              f"ρ axis {sp(P[:, 0], P[:, 2])[0]:+.2f} (p {sp(P[:, 0], P[:, 2])[1]:.1g})", flush=True)
+    json.dump(res, open(os.path.join(OUT, "spatial_check.json"), "w"), indent=1)
+    return res
+
+
 def figure(slices):
     import matplotlib
     matplotlib.use("Agg")
@@ -400,6 +550,10 @@ if __name__ == "__main__":
     stages = [s for s in ("synth", "data") if s in sys.argv]
     if stages:
         run(slices, stages, arg("--truth", "tr"), arg("--boot", 200, int), arg("--offset", 0.0, float))
+    if "spatial" in sys.argv:
+        spatial_check(slices)
+    if "degree" in sys.argv:
+        degree_split(slices, arg("--boot", 200, int))
     if "calib" in sys.argv:
         calibrate(slices, arg("--truth", "tr"), arg("--offset", 0.75, float)); calib_figure()
     if "figure" in sys.argv:
