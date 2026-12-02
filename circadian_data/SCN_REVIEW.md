@@ -1224,6 +1224,27 @@ the bound from the first post-washout peak IQR).
   ~5× below what the tr fits produce through the same estimator in SCN1/2. Ambiguous between ~5× weaker and much
   stronger coupling; needs a calibration curve (estimator output vs coupling scale) per slice, with the post-washout
   dispersion re-growth deciding between the two branches.
+- **Calibration** (`calib`; all couplings of the tr fit scaled by x ∈ [0.03, 10], 3 seeds, 0.75 h offsets, adaptive
+  step K·dt ≤ 0.25; `coupling_inference/calibration.png`). Post-washout observables, data vs where the model matches:
+
+  | | data R / IQR (h) / Σ̂ (IV) | x matching R | x matching IQR | model Σ̂ there |
+  |---|---|---|---|---|
+  | SCN1 | 0.87 / 2.7 / 0.018 | ≈ 0.8 | ≈ 0.6 | 0.05–0.08 |
+  | SCN2 | 0.88 / 2.5 / 0.011 | ≈ 1.1 | ≈ 0.3 | 0.09–0.13 |
+  | SCN3 | 0.90 / 2.2 / 0.017 | ≈ 0.9–1.5 | none (model IQR ≤ 1.9 for x ≥ 0.07) | ≈ 0 (saturated) |
+  | SCN4 | 0.91 / 1.8 / 0.005 | ≈ 0.8–1 | ≈ 0.8 | 0.04 |
+
+  1. **The fitted post-washout coupling level is roughly right:** R and dispersion, which the fit did not target at the
+     single-cell level, both point to x ≈ 0.3–1.5 (SCN1/2/4).
+  2. **The single-cell frequency–phase relation is 4–10× weaker than the model implies at that coupling** (SCN1, 2, 4;
+     SCN3 saturated, uninformative). Each cell's TTX frequency predicts its coupled-state phase only weakly. Candidates:
+     (a) coupling heterogeneity across cells (45 % of cells have no functional connection, mostly shell; Abel 2016):
+     the regression is dominated by weakly coupled cells with large phase offsets, while R reflects the well-connected
+     majority; (b) single-cell frequencies not persistent between TTX and the coupled state (period instability, TTX
+     effects on period), which matters for identities but not for the distribution the LMMF uses.
+     Test of (a): the estimator split by Abel's MIC degree.
+  3. SCN3's coupled cells are more dispersed (IQR 2.2 h) than the model at any coupling that keeps R ≈ 0.9 (≤ 1.9 h).
+  4. SCN4's strong-coupling end is irregular because its fit is degenerate (cores linked only through the shells).
 - The washout collapse itself is invisible to the within-epoch design (it happens in the interval that crosses
   washout); `wr` and `scn_washout_reset` cover it.
 - Side finding: the tr fit puts SCN1's first post-washout peak at +0.6 h vs +8.1 h in the data (absolute phase is only

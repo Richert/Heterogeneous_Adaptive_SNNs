@@ -28,6 +28,12 @@ measured in the data (σ² = −lag-1 autocovariance of the interval lengths, pe
         [--truth tr] [--boot 200] [--offset 0.75]      # offset: SD (h) of static per-cell peak offsets in 'synth'
 Reported per bin and receiver group: K of the core source, of the shell source and their sum Σ (robust when the core
 and shell mean fields are nearly collinear, e.g. right after the washout collapse).
+'calib': the estimator SATURATES for strong coupling (tightly locked cells carry little frequency-driven phase
+variation), so a data estimate maps to two candidate coupling strengths. Calibration curve per slice: all couplings of
+the fitted model scaled by x ∈ SCALES (N_SEEDS simulations each), the same estimator on the pooled post-washout
+intervals (≥ washout + 48 h), plus two branch-deciding observables computed identically for data and simulations:
+post-washout peak-time IQR and slice R → calib.npy, calibration.{png,pdf}.
+    python scn_coupling_inference.py calib --slices 1,2,3,4 [--truth tr] [--offset 0.75]
 Output: data_paths.MPMF/circadian_data/coupling_inference/{results.npy, summary.json, coupling_inference.{png,pdf}}
 """
 import os, sys, json, time
@@ -207,7 +213,10 @@ def simulate_cells(i, p, sigma, seed, offset=0.0):
     G = C4.coupling_matrix(p) * np.exp(-1j * p["alpha"])
     Em = np.zeros((N, 4)); Em[np.arange(N), ens] = 1 / ne[ens]
     ttx, wash = float(g["ttx"]), float(g["wash"]); t0, t1 = int(ti[0]), int(ti[-1])
-    n = int(round((t1 - t0) / DT_SIM)); tt = t0 + DT_SIM * np.arange(n + 1)
+    tc_ = np.arange(t0, t1 + 1, 0.25)                                            # step: K_eff · dt ≤ 0.25 (Heun)
+    keff = C4.rho_any(p, i, tc_, ttx, wash).max() * np.abs(G).sum(1).max() + p.get("K_w", 0.0)
+    dt = min(DT_SIM, 0.25 / max(keff, 1e-9))
+    n = int(np.ceil((t1 - t0) / dt)); dt = (t1 - t0) / n; tt = t0 + dt * np.arange(n + 1)
     rg = C4.rho_any(p, i, tt, ttx, wash)
     gtr = np.where(tt >= ttx, p.get("g_tr", 0.0) * np.exp(-np.clip(tt - ttx, 0, None) / p.get("tau_tr", 1.0)), 0.0)
     kw = np.where(tt >= wash, p.get("K_w", 0.0) * np.exp(-np.clip(tt - wash, 0, None) / p.get("tau_w", 1.0)), 0.0)
@@ -218,11 +227,11 @@ def simulate_cells(i, p, sigma, seed, offset=0.0):
         return om + eta * gtr[j] + np.imag(H * np.conj(z))
     TH = np.empty((n + 1, N)); TH[0] = th
     for j in range(n):                                                           # Heun (rg/gtr/kw on the 0.25-h grid)
-        k1 = f(j, th); k2 = f(min(j + 1, n), th + DT_SIM * k1); th = th + 0.5 * DT_SIM * (k1 + k2); TH[j + 1] = th
+        k1 = f(j, th); k2 = f(min(j + 1, n), th + dt * k1); th = th + 0.5 * dt * (k1 + k2); TH[j + 1] = th
     bnd = [(t0, ttx), (ttx, wash), (wash, t1 + 1)]; peaks = []; shift = rng.normal(0, offset, N)
     for c in range(N):
         u = TH[:, c] / (2 * np.pi); lv = np.arange(np.ceil(u.min()), np.floor(u.max()) + 1)
-        tc = np.array([tt[np.argmax(u >= v)] - DT_SIM * (u[np.argmax(u >= v)] - v) /
+        tc = np.array([tt[np.argmax(u >= v)] - dt * (u[np.argmax(u >= v)] - v) /
                        max(u[np.argmax(u >= v)] - u[max(np.argmax(u >= v) - 1, 0)], 1e-9) for v in lv])
         tc = np.sort(tc[tc > tt[0]])
         pc = []
@@ -266,6 +275,83 @@ def run(slices, stages, truth, n_boot, offset=0.0):
                               f"[{e['lo'][gr, b, 1, 2]:+.3f}, {e['hi'][gr, b, 1, 2]:+.3f}]  n {e['n_obs'][gr, b]}{tru}", flush=True)
         print(f"   [{time.time() - t_:.0f} s]", flush=True)
     return res
+
+
+SCALES = np.geomspace(0.03, 10.0, 8)
+N_SEEDS = 3
+
+
+def post_stats(inp, PH=None):
+    """Observables of the coupled state after washout, identical for data and simulations: Σ coupling into the cores
+    and shells (OLS/IV, intervals with midpoints ≥ washout + 48 h pooled), the peak-time IQR (h; circular deviations
+    from the cells' mean, peaks 3–5 after washout averaged) and the slice R (non-crossing phases, washout + 48–120 h)."""
+    wash = inp["wash"]; PH = phases(inp) if PH is None else PH
+    R = intervals(inp, PH); Z = _iv_lags(R); R = R.copy(); post = R[:, 2] >= 7; R[post, 2] = 7
+    est = regress(R, Z)
+    iq = []
+    for n in (2, 3, 4):
+        lat = np.array([tw[n] - wash - 24 * n for tw in (np.asarray(pc[2])[np.asarray(pc[2]) > wash + W.SKIP]
+                                                         for pc in inp["peaks"]) if tw.size > n])
+        if lat.size > 10:
+            dev = np.angle(np.exp(2j * np.pi * (lat - W.cmean(lat)) / 24)) * 24 / (2 * np.pi)
+            iq.append(W.iqr(dev))
+    t = np.arange(wash + 48, min(wash + 120, PH.shape[0]))
+    Rs = EP.coherence(PH[t]) if t.size else np.array([np.nan])
+    return dict(core_ols=est[0, 7, 0, 2], core_iv=est[0, 7, 1, 2], shell_ols=est[1, 7, 0, 2], shell_iv=est[1, 7, 1, 2],
+                iqr=float(np.mean(iq)) if iq else np.nan, R=float(np.nanmean(Rs)))
+
+
+def calibrate(slices, truth, offset):
+    """Estimator output and coupled-state observables vs a common scale x of all couplings of the fitted model."""
+    out = {}
+    for i in slices:
+        t_ = time.time(); inp = data_inputs(i); sig = timing_noise(inp["peaks"], inp["ttx"], inp["wash"])
+        p = np.load(os.path.join(C4.OUT, f"scn{i}_{truth}{C4.TAG}_fit.npy"), allow_pickle=True).item()["params"]
+        rows = np.full((SCALES.size, N_SEEDS, 6), np.nan)
+        for a, x in enumerate(SCALES):
+            q = dict(p); q.update({k: p[k] * x for k in ("K_cc", "K_cs", "K_ss", "K_w") if k in p})
+            for s in range(N_SEEDS):
+                st = post_stats(simulate_cells(i, q, sig, SEED + 1000 * i + 37 * a + s, offset))
+                rows[a, s] = [st[k] for k in ("core_ols", "core_iv", "shell_ols", "shell_iv", "iqr", "R")]
+        d = post_stats(inp)
+        out[i] = dict(scales=SCALES, sim=rows, data=np.array([d[k] for k in ("core_ols", "core_iv", "shell_ols",
+                                                                              "shell_iv", "iqr", "R")]),
+                      truth=truth, offset=offset, K_post_fit=p["K_cc"] * C4.f_post_eff(p, i, inp["wash"]))
+        m = np.nanmean(rows, axis=1)
+        print(f"SCN{i} ({truth}, offset {offset} h; fitted post-washout K_cc = {out[i]['K_post_fit']:.3f} rad/h) "
+              f"[{time.time() - t_:.0f} s]\n   x      Σcore OLS/IV     IQR (h)   R      | data: Σcore {d['core_ols']:+.3f}/"
+              f"{d['core_iv']:+.3f}, IQR {d['iqr']:.2f}, R {d['R']:.2f}", flush=True)
+        for a, x in enumerate(SCALES):
+            print(f"   {x:6.3f} {m[a, 0]:+.3f}/{m[a, 1]:+.3f}    {m[a, 4]:5.2f}    {m[a, 5]:.2f}", flush=True)
+    np.save(os.path.join(OUT, "calib.npy"), out, allow_pickle=True)
+    return out
+
+
+def calib_figure():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from prl_style import set_prl_style, PNAS_DOUBLE
+    set_prl_style("pnas")
+    cal = np.load(os.path.join(OUT, "calib.npy"), allow_pickle=True).item(); sl = sorted(cal)
+    fig, ax = plt.subplots(3, len(sl), figsize=(PNAS_DOUBLE, 4.8), squeeze=False, sharex=True,
+                           gridspec_kw=dict(hspace=0.3, wspace=0.35, left=0.08, right=0.99, top=0.94, bottom=0.1))
+    for k, i in enumerate(sl):
+        c = cal[i]; x = c["scales"]
+        for r_, (col, lab) in enumerate(((1, "Σ coupling into cores\n(estimator, IV)"), (4, "post-washout\npeak IQR (h)"),
+                                         (5, "post-washout R"))):
+            a = ax[r_, k]; y = c["sim"][:, :, col]
+            a.fill_between(x, np.nanmin(y, 1), np.nanmax(y, 1), color="#1f77b4", alpha=0.25, lw=0)
+            a.plot(x, np.nanmean(y, 1), "o-", color="#1f77b4", ms=2.5, lw=0.9)
+            a.axhline(c["data"][col], color="k", lw=0.9, ls="--"); a.axvline(1.0, color="#d62728", lw=0.7, ls=":")
+            a.set_xscale("log")
+            if k == 0:
+                a.set_ylabel(lab, fontsize=6)
+            if r_ == 0:
+                a.set_title(f"SCN{i}", fontweight="bold")
+        ax[2, k].set_xlabel(f"coupling scale x ({c['truth']} fit = 1)")
+    for ext in ("png", "pdf"):
+        fig.savefig(os.path.join(OUT, f"calibration.{ext}"), dpi=250)
 
 
 def figure(slices):
@@ -314,5 +400,7 @@ if __name__ == "__main__":
     stages = [s for s in ("synth", "data") if s in sys.argv]
     if stages:
         run(slices, stages, arg("--truth", "tr"), arg("--boot", 200, int), arg("--offset", 0.0, float))
+    if "calib" in sys.argv:
+        calibrate(slices, arg("--truth", "tr"), arg("--offset", 0.75, float)); calib_figure()
     if "figure" in sys.argv:
         figure(slices)
