@@ -1252,6 +1252,27 @@ the bound from the first post-washout peak IQR).
      single-cell phase map.
   3. SCN3's coupled cells are more dispersed (IQR 2.2 h) than the model at any coupling that keeps R ≈ 0.9 (≤ 1.9 h).
   4. SCN4's strong-coupling end is irregular because its fit is degenerate (cores linked only through the shells).
+  5. **Spatial check, decisive** (`spatial`; each cell's phase relative to its own ensemble's leave-one-out mean field,
+     circular mean pre-TTX and post-washout days 2–5; predictors demeaned within ensembles). The within-ensemble
+     phase map follows POSITION along the core→shell axis, not frequency:
+
+     | | ρ(phase, TTX freq.) pre / post | ρ(phase, axis → shell) pre / post | R² axis pre / post | phase SD (h) pre / post |
+     |---|---|---|---|---|
+     | SCN1 | 0.00 / +0.06 | +0.62 / +0.43 | 0.34 / 0.16 | 0.69 / 1.54 |
+     | SCN2 | −0.05 / +0.03 | +0.27 / +0.29 | 0.06 / 0.07 | 0.72 / 1.65 |
+     | SCN3 | −0.03 / +0.03 | +0.29 / +0.61 | 0.06 / 0.31 | 1.54 / 1.18 |
+     | SCN4 | +0.01 / −0.04 | −0.27 / −0.41 | 0.08 / 0.09 | 0.63 / 1.63 |
+
+     Pooled: ρ freq ≈ 0 (p 0.3–0.6), ρ axis +0.26 (p ~1e-18) before and after. R² of frequency ≤ 0.4 % everywhere.
+     Cells nearer the shell lead within their ensemble in SCN1–3 (a phase wave along the ~dorsoventral axis, Taylor
+     2017 / Yamaguchi 2003); SCN4 (offset-radial split, homogeneous) is reversed. The map persists only partly across
+     TTX (ρ pre→post 0.16–0.34). The earlier slice-level phase–frequency correlation (§13 T2, ρ 0.13–0.29) is
+     therefore entirely between ensembles (the faster shell leads).
+     **Consequence:** the four-ensemble decomposition is the right level for the LMMF. Between ensembles, frequency
+     differences plus weak core→shell coupling explain the shell lead and its slow growth after the reset. Within
+     ensembles, the frequency distribution sets the dephasing under TTX and the synchronisation level, but the locked
+     phase pattern is spatial (local/gradient coupling), which global coupling cannot represent. The paper should
+     claim distribution-level, not cell-level, correspondence.
 - The washout collapse itself is invisible to the within-epoch design (it happens in the interval that crosses
   washout); `wr` and `scn_washout_reset` cover it.
 - Side finding: the tr fit puts SCN1's first post-washout peak at +0.6 h vs +8.1 h in the data (absolute phase is only

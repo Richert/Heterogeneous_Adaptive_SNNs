@@ -34,6 +34,10 @@ the fitted model scaled by x ∈ SCALES (N_SEEDS simulations each), the same est
 intervals (≥ washout + 48 h), plus two branch-deciding observables computed identically for data and simulations:
 post-washout peak-time IQR and slice R → calib.npy, calibration.{png,pdf}.
     python scn_coupling_inference.py calib --slices 1,2,3,4 [--truth tr] [--offset 0.75]
+'degree': the post-washout coupling estimate for core cells split by Abel's MIC degree (unconnected vs connected).
+'spatial': does each cell's within-ensemble phase (coupled state) follow its TTX frequency or its position along the
+core→shell axis? → degree_split.npy, spatial_check.json.
+    python scn_coupling_inference.py degree spatial --slices 1,2,3,4
 Output: data_paths.MPMF/circadian_data/coupling_inference/{results.npy, summary.json, coupling_inference.{png,pdf}}
 """
 import os, sys, json, time
