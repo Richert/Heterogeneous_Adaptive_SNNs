@@ -315,7 +315,10 @@ def loss(x, keys, i, detail=False):
     Ze, Z = simulate(p, i)
     if not (np.all(np.isfinite(Ze)) and np.all(np.isfinite(Z))):
         return (1e3, None) if detail else 1e3
-    msk = g["mask"][ti] > 0; n = msk.sum()
+    # mask: the slice targets' mask AND all four ensemble targets defined (v3: a small shell can lack phases for some
+    # hours while the slice R exists; v2 interpolated those gaps, so this is a no-op for v2)
+    msk = (g["mask"][ti] > 0) & np.all([np.isfinite(tg["R"][e][ti] * tg["c"][e][ti]) for e in range(4)], axis=0)
+    n = msk.sum()
     err = [(tg["c"][e][ti] * np.abs(Ze[:, e]) - tg["R"][e][ti]) ** 2 for e in range(4)]
     err.append((g["c"][ti] * np.abs(Z) - g["R"][ti]) ** 2)
     ne = tg["n"].astype(float)
@@ -374,6 +377,10 @@ def fit(slices, models, n_starts, procs):
             P = pool.map(_job, [(i, keys, best[i][0], 2 * mi, 1e-5, 1e-8) for i in slices], chunksize=1)
         for i, xb, _ in P:
             L, det = loss(xb, keys, i, detail=True); g = tgload(i); wsh = int(g["wash"])
+            if det is None:
+                print(f"[fit {name}] SCN{i}: FAILED — every start returned the error loss {L:g} (non-finite simulation "
+                      f"or targets); nothing saved", flush=True)
+                continue
             cs = lambda q: coupling_summary(q, f_post_eff(q, i, wsh))
             near = [cs(det["params"])] + [cs(from_x(x, keys)) for j, x, Lj in R if j == i and Lj <= (1 + NEAR) * L]
             spread = {ph: {k: [float(min(q[ph][k] for q in near)), float(max(q[ph][k] for q in near))]
