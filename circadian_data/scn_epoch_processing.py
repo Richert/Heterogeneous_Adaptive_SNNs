@@ -110,9 +110,33 @@ def peak_phase(tp, T):
     return ph
 
 
-def process(X, t_ttx, t_wash, method="hilbert", baseline_kind="poly", norm="scalar", band=(18.0, 32.0)):
+def epoch_peak_phase(tps, T, bnds, extrap=1.0):
+    """Phase (T,) from per-epoch peak lists that never crosses a treatment change (2026-12-01).
+
+    Within an epoch: interpolated between that epoch's peaks (cycle counting over gaps, as peak_phase); after the
+    epoch's last peak: extrapolated forward by at most `extrap` × the cell's median inter-peak interval in that epoch,
+    never past the epoch end; NaN before an epoch's first peak. peak_phase on the merged peaks instead interpolates
+    from one epoch's last peak to the next epoch's first peak, which smears the one-cycle collapse after washout
+    back over the last 1–2 days of TTX (spurious 'resynchronisation under TTX')."""
+    ph = np.full(T, np.nan); off = 0.0; t = np.arange(T)
+    for tp, (a, b) in zip(tps, bnds):
+        tp = np.asarray(tp, float)
+        if tp.size < 2:
+            continue
+        p = peak_phase(tp, T)
+        inside = np.isfinite(p); ph[inside] = p[inside] + off
+        P = float(np.median(np.diff(tp))); end = p[inside][-1] if inside.any() else 0.0
+        ex = (t > tp[-1]) & (t < b) & (t <= tp[-1] + extrap * P)
+        ph[ex] = off + end + 2 * np.pi * (t[ex] - tp[-1]) / P
+        off += end + 2 * np.pi * (1 + extrap)
+    return ph
+
+
+def process(X, t_ttx, t_wash, method="hilbert", baseline_kind="poly", norm="scalar", band=(18.0, 32.0),
+            cross=True, extrap=1.0):
     """Phases (T, N) (unwrapped; NaN where undefined), normalised detrended traces (T, N) and, for 'hilbert',
-    the normalised envelope (T, N)."""
+    the normalised envelope (T, N). method 'peak', cross=False: phases never cross a treatment change
+    (epoch_peak_phase; within-epoch interpolation, ≤ extrap periods of forward extrapolation)."""
     X = np.asarray(X, float)
     T, N = X.shape
     Yn = np.empty_like(X); PH = np.full((T, N), np.nan); ENV = np.full((T, N), np.nan)
@@ -132,9 +156,13 @@ def process(X, t_ttx, t_wash, method="hilbert", baseline_kind="poly", norm="scal
             raise ValueError(method)
     if method == "hilbert":
         PH = np.unwrap(PH, axis=0)
-    else:
+    elif cross:
         for c in range(N):
             PH[:, c] = peak_phase(np.concatenate(tps[c]), T)
+    else:
+        bnds = bounds(T, t_ttx, t_wash)
+        for c in range(N):
+            PH[:, c] = epoch_peak_phase(tps[c], T, bnds, extrap)
     return dict(PH=PH, Y=Yn, ENV=ENV)
 
 

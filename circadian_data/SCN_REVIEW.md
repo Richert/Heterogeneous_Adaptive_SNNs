@@ -1160,3 +1160,71 @@ K_cc 1.97 → 0.86), which would shift the downstream x_post / κ_c of SCN3.
 | SCN3 | 0.32 / 0.38 / 0.36 / 0.30 |
 
 So per-lobe proxies cannot replace λ in the px models.
+
+## 34. Washout reset, the pre-washout "recovery" artefact, v3 targets and single-cell coupling inference (2026-12-01)
+
+Scripts: `scn_washout_reset.py` (outputs `washout_reset/`), `scn_coupling_inference.py` (`coupling_inference/`),
+`scn_epoch_processing.epoch_peak_phase`, `scn_targets.build_v3`, `scn_coreshell4.py --v3` (models `wr`, `wrr`).
+
+**Washout resets every cell within one cycle** (`scn_washout_reset`). Each cell's first post-washout peak was compared
+with its TTX rhythm extrapolated to washout:
+
+| | SCN1 | SCN2 | SCN3 | SCN4 |
+|---|---|---|---|---|
+| Coherence of 1st post-washout peak, predicted (no reset) / observed | 0.16 / 0.94 | 0.27 / 0.92 | 0.32 / 0.95 | 0.65 / 0.96 |
+| Slope observed ~ predicted latency | 0.04 | 0.08 | 0.06 | −0.02 |
+| Common latency vs predicted population mean phase (h) | 8.1 vs 2.9 | 5.3 vs 4.5 | 10.0 vs 11.5 | 16.4 vs 16.1 |
+| Shell − core latency, peaks 1 → 5 (h) | −0.9 → −3.7 | −1.0 → −2.2 | −0.8 → −3.4 | +0.4 → +0.1 |
+| Peak-time IQR, peak 1 → peaks 3–5 (h) | 1.3 → 3 | 0.9 → 2.5 | 1.7 → 1.7 | 0.9 → 1.8 |
+
+- All cells, cores and shells, collapse onto the population's own mean phase (SCN2–4; SCN1 off by 5 h), so the reset
+  is internal coupling, not an external handling cue. The raw traces show a luciferin/medium jump at washout, but no
+  handling events during TTX.
+- The collapse overshoots: dispersion and shell lead then re-develop over days (Abel 2016: pre-TTX order restored by
+  ~day 7; Taylor 2017: dorsal period settles ~30 h after ventral).
+- Shell drift vs free drift from the measured core–shell Δf: 0.71/1.45, 0.32/0.93, 0.67/1.64 h/day (SCN1–3) → κ/Δω =
+  0.86, 1.51, 1.03 from dφ/dt = Δω(1 − r sin φ); SCN4 locked. Same order as the PyCoBi x_post/fold (0.93, 1.23, 1.26).
+- Single-cell amplitude (peak-to-trough / cycle mean, cycle-resolved) does NOT lag the reset uniformly: SCN1 0.32 → 0.73
+  of pre-TTX over 6 cycles, SCN2 0.53 → 0.70 in 2–3 cycles, SCN3 2.2 at cycle 1. A 1/A phase sensitivity therefore
+  cannot be the general reset mechanism (it would weaken SCN3's coupling exactly at washout).
+
+**The coherence rise during late TTX is an artefact.** `peak_phase` interpolated each cell's phase from its last TTX peak
+(median 25–41 h before washout) to its first post-washout peak, smearing the real collapse back into TTX. Slice R in
+the last 24 h before washout:
+
+| | SCN1 | SCN2 | SCN3 | SCN4 |
+|---|---|---|---|---|
+| Default (v2) targets, −24 → 0 h | 0.15 → 0.78 | 0.42 → 0.88 | 0.30 → 0.84 | 0.83 → 0.92 |
+| Non-crossing phases (v3), −24 → −12 h | 0.26 → 0.25 | 0.07 → 0.16 | 0.15 → 0.23 | 0.75 → 0.75 |
+
+The rise starts up to 48 h before washout, outside the ±24 h mask. It is what the recovery ramp (`u_rec`) and the
+rebound at its cap (`f_wash` = 5) were fitting. Only SCN3 keeps a small genuine rise (free drift of its bimodal
+frequencies gives 0.12 → 0.33).
+
+**v3 targets** (`scn_targets.build_v3`): phases never cross a treatment change (within-epoch interpolation, ≤ 1 period
+forward extrapolation); same cells, ω_i and ceiling noise scale as v2. Mask: ±24 h around TTX application unchanged;
+around washout only hours with < 80 % phase coverage (16, 60, 26, 26 h in SCN1–4). Mid-TTX R unchanged except SCN2
+(≤ 0.16; v2 interpolated phases over multi-day peak gaps). Not yet built or fitted.
+
+**Model `wr`** (`scn_coreshell4.py`, 11 parameters as tr): no ramp, no rebound (ρ = 1 | f_ttx | → f_post, τ = 2 h), a
+transient slice-wide coupling K_w e^{−(t − t_wash)/τ_w} on the slice mean field (reaches shells, which the ×5 rebound
+of the weak K_cs could not), and the onset transient. `wrr` = tr + K_w, τ_w. To be compared with tr on v3 targets.
+
+**Single-cell coupling inference** (`scn_coupling_inference`): per inter-peak interval, 2π/T_k − ω_i regressed on the
+interval-averaged drive Im(S e^{−iθ_i}) of the leave-one-out core and shell mean fields, per time bin and receiver
+group, OLS and IV (lag-2 regressors), bootstrap over cells. Validated on microscopic simulations of the tr fits with
+the measured peak-timing noise (σ = 0.2–0.5 h coupled, 1.1–1.4 h under TTX) and static per-cell offsets (0.75 h,
+the bound from the first post-washout peak IQR).
+- **TTX:** residual coupling into the cores is ≈ 0 where the estimator has power (Σ, IV, TTX days 3–4: SCN1 −0.017
+  [−0.034, 0.000], SCN2 −0.040 [−0.10, 0.002], SCN4 0.000 [−0.037, 0.026] rad/h; synthetic recovers 0.008 truth).
+  Upper bound ~0.02–0.03 rad/h: model-free support for a near-complete block.
+- **Coupled states:** the estimator saturates. It tracks K when weak (synthetic SCN1 0.12 for truth 0.16) but returns
+  ≈ 0.02 for SCN3's truth of 2.0, because tightly locked cells carry little frequency-driven phase variation. Data
+  post-washout Σ into cores: 0.017–0.029 (SCN1), 0.008–0.024 (SCN2), 0.019–0.020 (SCN3), 0.002–0.025 (SCN4), i.e.
+  ~5× below what the tr fits produce through the same estimator in SCN1/2. Ambiguous between ~5× weaker and much
+  stronger coupling; needs a calibration curve (estimator output vs coupling scale) per slice, with the post-washout
+  dispersion re-growth deciding between the two branches.
+- The washout collapse itself is invisible to the within-epoch design (it happens in the interval that crosses
+  washout); `wr` and `scn_washout_reset` cover it.
+- Side finding: the tr fit puts SCN1's first post-washout peak at +0.6 h vs +8.1 h in the data (absolute phase is only
+  weakly constrained by the collective-frequency term).

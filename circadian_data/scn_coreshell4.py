@@ -20,7 +20,13 @@ scn_deconvolution.fit_mixture) — no width factors, no noise term: the frequenc
 Models: "base" (9 parameters: K_cc, K_cs, K_ss, ε, α, f_ttx, u_rec, f_wash, f_post);
         "tr" = base + a TTX-onset dephasing transient γ_tr(t) = g_tr e^{−(t − t_ttx)/τ_tr} (t ≥ t_ttx), shared by all
         components (11 parameters) — an explicitly labelled extra TTX effect, used only if base fails;
-        "trl" = tr + λ, lobe-specific TTX block f_ttx,A/B = f_ttx λ^{∓1/2} (12 parameters; SCN_REVIEW §32).
+        "trl" = tr + λ, lobe-specific TTX block f_ttx,A/B = f_ttx λ^{∓1/2} (12 parameters; SCN_REVIEW §32);
+        "wr" (2026-12-01, SCN_REVIEW §34) = washout reset: no recovery ramp, no rebound (ρ: 1 | f_ttx | → f_post), a
+        transient SLICE-WIDE coupling K_w e^{−(t − t_wash)/τ_w} on the slice mean field (reaches cores and shells),
+        and the onset transient (11 parameters, as tr); "wrr" = tr + K_w, τ_w (13).
+--v3: targets whose per-cell phases never cross a treatment change (scn_targets.build_v3; the default targets
+interpolate from the last TTX peak to the first post-washout peak, which fakes a coherence rise before washout) with a
+phase-coverage mask around washout; cached as scn<i>_target4_v3.npz, fits saved with tag _v3.
 
 Targets (cached, coreshell4/scn<i>_target4.npz): R(t) of the four ensembles and of the slice, the core–shell phase
 difference per lobe, measurement ceilings c_e(t) per ensemble (perfectly synchronised synthetic traces through the same
@@ -55,6 +61,16 @@ DT = 0.5
 TAU_POST = 2.0
 EPS_MAX = 1.0                             # v2 (2026-11-25): 0.3 → 1 (ε ran to 0.3 in SCN3–5)
 TAG = "_v2"                               # v2: cell-count-weighted ensemble errors, ε ≤ 1, near-optimum spread
+# v3 (2026-12-01, --v3): targets whose phases never cross a treatment change (scn_targets.build_v3) and a
+# phase-coverage mask around washout instead of ±24 h; fits saved with tag _v3 (v2 files untouched)
+V3 = "--v3" in sys.argv
+TVER = "_v3" if V3 else ""
+if V3:
+    TAG = "_v3"
+
+
+def tgload(i):
+    return TG.load(i, version=TVER)
 NEAR = 0.05                               # starts within 5 % of the best loss define the near-optimal set
 SIG_R = 0.05
 SIG0 = 0.5 * 2 * np.pi / 24
@@ -63,7 +79,8 @@ CPD = 24 / (2 * np.pi)
 PAR = dict(K_cc=(1e-3, 5.0, "log"), K_cs=(1e-3, 5.0, "log"), K_ss=(1e-4, 5.0, "log"), eps=(0.0, EPS_MAX, "lin"),
            alpha=(-0.6, 0.6, "lin"), f_ttx=(1e-4, 1.0, "log"), u_rec=(0.0, 1.0, "lin"), f_wash=(0.02, 5.0, "log"),
            f_post=(0.02, 10.0, "log"), g_tr=(1e-5, 0.3, "log"), tau_tr=(1.0, 72.0, "log"),
-           beta=(0.3, 10.0, "log"), P0=(0.0, 0.5, "lin"), lag=(0.0, 48.0, "lin"), lam=(1e-2, 1e2, "log"))
+           beta=(0.3, 10.0, "log"), P0=(0.0, 0.5, "lin"), lag=(0.0, 48.0, "lin"), lam=(1e-2, 1e2, "log"),
+           K_w=(1e-3, 20.0, "log"), tau_w=(1.0, 96.0, "log"))
 BASE = ("K_cc", "K_cs", "K_ss", "eps", "alpha", "f_ttx", "u_rec", "f_wash", "f_post")
 # PROXY-DRIVEN coupling (2026-11-30): ρ(t) = max((P(t + lag) − P0) / (1 − P0), RHO_MIN)^β, P = the slice's median
 # noise-corrected relative single-cell envelope (scn_coupling_proxy; 1 before TTX). Replaces f_ttx, u_rec, f_wash, f_post.
@@ -72,12 +89,17 @@ BETA_GRID = (1.5, 2.0, 3.0, 4.0, 6.0)                       # shared-β profile:
 RHO_MIN = 1e-4
 # LOBE-SPECIFIC TTX block (2026-11-30, trl = tr + λ): residual coupling under TTX f_ttx,A = f_ttx/√λ, f_ttx,B = f_ttx·√λ;
 # each lobe ramps from its own block level to the shared f_wash; pre-TTX and post-washout coupling are shared.
+# WASHOUT RESET (2026-12-01, SCN_REVIEW §34): after washout every cell (cores AND shells) collapses onto the slice's
+# mean phase within one cycle, then relaxes; modelled as a transient slice-wide coupling K_w e^{−(t − t_wash)/τ_w} on
+# the slice mean field. wr: no recovery ramp and no rebound (ρ = 1 | f_ttx | → f_post with TAU_POST), + K_w, τ_w and
+# the onset transient (11 parameters, as tr); wrr: tr's ramp/rebound course + K_w, τ_w (13).
+WR = ("K_cc", "K_cs", "K_ss", "eps", "alpha", "f_ttx", "f_post", "K_w", "tau_w", "g_tr", "tau_tr")
 MODELS = dict(base=BASE, tr=BASE + ("g_tr", "tau_tr"), trl=BASE + ("g_tr", "tau_tr", "lam"), px=PX,
-              pxtr=PX + ("g_tr", "tau_tr"))
+              pxtr=PX + ("g_tr", "tau_tr"), wr=WR, wrr=BASE + ("g_tr", "tau_tr", "K_w", "tau_w"))
 for _b in BETA_GRID:
     MODELS[f"pxtr_b{_b:g}"] = tuple(k for k in PX if k != "beta") + ("g_tr", "tau_tr", f"fix:beta={_b:g}")
 START = dict(K_cc=0.3, K_cs=0.15, K_ss=0.05, eps=0.05, alpha=0.0, f_ttx=0.05, u_rec=0.8, f_wash=1.5, f_post=0.8,
-             g_tr=0.01, tau_tr=12.0, beta=2.5, P0=0.1, lag=6.0, lam=1.0)
+             g_tr=0.01, tau_tr=12.0, beta=2.5, P0=0.1, lag=6.0, lam=1.0, K_w=0.5, tau_w=12.0)
 _PROXY = {}
 
 
@@ -114,7 +136,7 @@ def ensembles(i):
 
 def build_targets(i):
     import scn_pipeline_validation as V
-    g = TG.load(i); idx, ens, f, se, best = ensembles(i)
+    g = tgload(i); idx, ens, f, se, best = ensembles(i)
     PH = g["PH"][:, idx]
     Z = [TG.mean_field(PH[:, ens == e]) for e in range(4)]
     d = S.process(i); sel = np.zeros(d["N"], bool); sel[g["cells"]] = True
@@ -122,12 +144,12 @@ def build_targets(i):
     for k in range(TG.N_CEIL):
         trend, A, noise, kick, Theta = V.ground_truth_inputs(d, sel, 1.0, np.random.default_rng(TG.SEED + 100 * i + k))
         xs = trend + A * np.cos(V.true_phases(d, sel, Theta, "sync", kick))
-        P = EP.process(xs + float(g["noise_scale"]) * noise, ttx, wash, **TG.PIPE)["PH"][:, idx]
+        P = EP.process(xs + float(g["noise_scale"]) * noise, ttx, wash, cross=not V3, **TG.PIPE)["PH"][:, idx]
         C.append([EP.coherence(P[:, ens == e]) for e in range(4)])
     c = np.nanmean(np.array(C), axis=0)
     out = dict(idx=idx, ens=ens, f=f, se=se, Z=np.array(Z), R=np.abs(np.array(Z)), c=c,
                n=np.bincount(ens, minlength=4), split=best)
-    np.savez_compressed(os.path.join(OUT, f"scn{i}_target4.npz"), **out)
+    np.savez_compressed(os.path.join(OUT, f"scn{i}_target4{TVER}.npz"), **out)
     T = int(g["T"]); v0, v1 = S.valid_window(T)
     m = lambda x, a, b: float(np.nanmean(x[a:b]))
     print(f"SCN{i} ({best}): n {out['n'].tolist()} | pre R/c " + " ".join(f"{m(out['R'][e], v0, ttx - 24):.2f}/"
@@ -137,7 +159,7 @@ def build_targets(i):
 
 
 def load_targets(i):
-    f = os.path.join(OUT, f"scn{i}_target4.npz")
+    f = os.path.join(OUT, f"scn{i}_target4{TVER}.npz")
     if not os.path.exists(f):
         return build_targets(i)
     z = np.load(f, allow_pickle=True)
@@ -172,7 +194,7 @@ _CTX = {}
 
 def context(i):
     if i not in _CTX:
-        g = TG.load(i); tg = load_targets(i); model = mixtures(i, tg); prep = F.prepare(g)
+        g = tgload(i); tg = load_targets(i); model = mixtures(i, tg); prep = F.prepare(g)
         z0 = SIM.initial_state(model, g["PH"][prep["t0"]][tg["idx"]])
         _CTX[i] = (g, tg, model, prep, z0, np.arange(prep["t0"], prep["t1"] + 1))
     return _CTX[i]
@@ -227,7 +249,13 @@ def f_post_eff(p, i, wash):
 
 
 def rho_t(p, tg, ttx, wash, f_ttx=None):
-    tr = t_rec(p, ttx, wash); r = np.ones_like(tg); ft = p["f_ttx"] if f_ttx is None else f_ttx
+    r = np.ones_like(tg); ft = p["f_ttx"] if f_ttx is None else f_ttx
+    if "u_rec" not in p:                          # wr: block, then relaxation to f_post after washout (no rebound)
+        r[(tg >= ttx) & (tg < wash)] = ft
+        b = tg >= wash
+        r[b] = p["f_post"] + (ft - p["f_post"]) * np.exp(-(tg[b] - wash) / TAU_POST)
+        return r
+    tr = t_rec(p, ttx, wash)
     r[(tg >= ttx) & (tg < tr)] = ft
     a = (tg >= tr) & (tg < wash)
     r[a] = ft + (p["f_wash"] - ft) * (tg[a] - tr) / max(wash - tr, 1e-9)
@@ -264,10 +292,12 @@ def simulate(p, i):
         rg = rho_lobes(p, tgr, float(g["ttx"]), float(g["wash"]))[:, ce // 2]   # (time, M): lobe of each component
     gtr = np.where(tgr >= float(g["ttx"]), p.get("g_tr", 0.0) * np.exp(-np.clip(tgr - float(g["ttx"]), 0, None) /
                                                                        p.get("tau_tr", 1.0)), 0.0)
+    kw = np.where(tgr >= float(g["wash"]), p.get("K_w", 0.0) * np.exp(-np.clip(tgr - float(g["wash"]), 0, None) /
+                                                                       p.get("tau_w", 1.0)), 0.0) * np.exp(-1j * p["alpha"])
     lin = 1j * Om - De
 
     def f(j, z):
-        H = rg[j] * (Gm @ (W @ z))
+        H = rg[j] * (Gm @ (W @ z)) + kw[j] * (w @ z)              # structured coupling + slice-wide washout transient
         return (lin - gtr[j]) * z + 0.5 * (H - np.conj(H) * z * z)
     z = z0.astype(complex).copy(); out = np.empty((n + 1, z.size), complex); out[0] = z
     for s_ in range(n * sub):
@@ -343,7 +373,7 @@ def fit(slices, models, n_starts, procs):
                     best[i] = (x, L)
             P = pool.map(_job, [(i, keys, best[i][0], 2 * mi, 1e-5, 1e-8) for i in slices], chunksize=1)
         for i, xb, _ in P:
-            L, det = loss(xb, keys, i, detail=True); g = TG.load(i); wsh = int(g["wash"])
+            L, det = loss(xb, keys, i, detail=True); g = tgload(i); wsh = int(g["wash"])
             cs = lambda q: coupling_summary(q, f_post_eff(q, i, wsh))
             near = [cs(det["params"])] + [cs(from_x(x, keys)) for j, x, Lj in R if j == i and Lj <= (1 + NEAR) * L]
             spread = {ph: {k: [float(min(q[ph][k] for q in near)), float(max(q[ph][k] for q in near))]
@@ -373,7 +403,7 @@ def figure(slices, models):
     set_prl_style("pnas")
     fig, ax = plt.subplots(4, len(slices), figsize=(PNAS_DOUBLE, 6.4), sharex="col", squeeze=False,
                            gridspec_kw=dict(hspace=0.15, wspace=0.3, left=0.07, right=0.99, top=0.95, bottom=0.07))
-    col = dict(core="#08519c", shell="#e6550d"); ls = dict(base="-", tr="--", trl="-", px=":", pxtr="-.")
+    col = dict(core="#08519c", shell="#e6550d"); ls = dict(base="-", tr="--", trl="-", px=":", pxtr="-.", wr="-", wrr=":")
     for k, i in enumerate(slices):
         g, tg, model, prep, z0, ti = context(i)
         td = np.arange(int(g["T"])) / 24

@@ -1,0 +1,318 @@
+r"""
+Non-parametric inference of the coupling time course from single-cell peak times (SCN_REVIEW §34, way forward (i).2)
+====================================================================================================================
+
+Instead of fitting a parametric coupling course ρ(t) to the coherence R(t) (scn_coreshell4), the coupling is estimated
+directly from how each cell's cycle length responds to the measured mean fields. Phase model of the four-ensemble fits:
+
+    dθ_i/dt = ω_i + Im[ Σ_s K_{r(i) s}(t) e^{−iα} S_s(t) e^{−iθ_i} ],
+    core receivers:  S_core = ½ (Z_core,A + Z_core,B),  S_shell = Z_shell,own lobe      (K_cc, K_sc = ε K_cs)
+    shell receivers: S_core = Z_core,own lobe,          S_shell = Z_shell,own lobe      (K_cs, K_ss)
+
+Averaged over one inter-peak interval k of cell i (peaks t_k < t_{k+1} of the SAME epoch, 16–34 h apart):
+
+    y_ik = 2π / (t_{k+1} − t_k) − ω_i  =  c_b + Σ_s K_{r s}(b) X_ik^s + noise,   X_ik^s = ⟨Im(S_s e^{−iθ_i})⟩_interval
+
+(α ≈ 0 in all fits, so the cos α term is used). θ_i is the cell's own peak-interpolated phase; the mean fields are
+leave-one-out ensemble means of the non-crossing peak phases (scn_epoch_processing cross=False); ω_i = the cell's TTX
+frequency (scn_coreshell4 targets). One regression per time bin b (pre-TTX; TTX days 1, 2, 3–4, 5+; post-washout day 1,
+2, 3–4, 5+) and receiver group, with an intercept c_b (absorbs any common offset between ω_i and the coupled frequency,
+e.g. a TTX effect on the intrinsic period). Uncertainty: bootstrap over cells.
+Peak-timing noise enters both y (through t_k, t_{k+1}) and X (through the interpolated θ_i), so OLS is biased; the IV
+estimate instruments X_ik with X_i,k−2 (peaks t_{k−2}, t_{k−1}: noise independent of y_ik; relative phases persist over
+cycles). Validation ('synth'): microscopic simulation of a fitted model (finite N, real cell counts, frequencies from
+the mixtures, as scn_finite_n_band) with known K(t), peak times = 2πk crossings + Gaussian timing noise of the size
+measured in the data (σ² = −lag-1 autocovariance of the interval lengths, per epoch), then the same estimator.
+
+    PATH="$HOME/conda/envs/pycobi/bin:$PATH" python scn_coupling_inference.py synth data figure [--slices 1,2,3,4]
+        [--truth tr] [--boot 200] [--offset 0.75]      # offset: SD (h) of static per-cell peak offsets in 'synth'
+Reported per bin and receiver group: K of the core source, of the shell source and their sum Σ (robust when the core
+and shell mean fields are nearly collinear, e.g. right after the washout collapse).
+Output: data_paths.MPMF/circadian_data/coupling_inference/{results.npy, summary.json, coupling_inference.{png,pdf}}
+"""
+import os, sys, json, time
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [_HERE, os.path.join(_HERE, "..", "shared")]
+import numpy as np
+import data_paths as dp
+import scn_common as S
+import scn_epoch_processing as EP
+import scn_coreshell4 as C4
+import scn_washout_reset as W
+
+OUT = dp.ensure(os.path.join(S.OUT, "coupling_inference"))
+T_MIN, T_MAX = 16.0, 34.0               # valid single-cycle interval (h)
+MIN_HOURS = 10                          # hours with a defined drive per interval
+DT_SIM = 0.25
+SEED = 17
+PAIRS = {"core": ("K_cc", "K_sc"), "shell": ("K_cs", "K_ss")}     # (core source, shell source) per receiver group
+
+
+def bins(ttx, wash):
+    """(name, start, stop) of the time bins (h)."""
+    d = 24.0
+    return [("pre", -np.inf, ttx), ("TTX d1", ttx, ttx + d), ("TTX d2", ttx + d, ttx + 2 * d),
+            ("TTX d3-4", ttx + 2 * d, ttx + 4 * d), ("TTX d5+", ttx + 4 * d, wash),
+            ("post d1", wash, wash + d), ("post d2", wash + d, wash + 2 * d), ("post d3-4", wash + 2 * d, wash + 4 * d),
+            ("post d5+", wash + 4 * d, np.inf)]
+
+
+# ─── inputs ──────────────────────────────────────────────────────────────────────────────────────
+def data_inputs(i):
+    """Per-cell peak lists per epoch, ensemble labels and TTX frequencies (rad/h) of the four-ensemble cells."""
+    g, x, pk = W.epoch_peaks(i)
+    tg = C4.load_targets(i)
+    peaks = [[pk[e][c] for e in range(3)] for c in tg["idx"]]
+    return dict(peaks=peaks, ens=np.asarray(tg["ens"]), om=2 * np.pi * np.asarray(tg["f"]) / 24,
+                T=int(x.shape[0]), ttx=int(g["ttx"]), wash=int(g["wash"]))
+
+
+def timing_noise(peaks, ttx, wash):
+    """Peak-timing error σ (h) per epoch from the interval lengths: σ² = −cov(T_k, T_k+1) (non-accumulating error)."""
+    out = []
+    for e in range(3):
+        a, b = [], []
+        for pc in peaks:
+            tp = np.asarray(pc[e]); dt = np.diff(tp); dt = dt[(dt > T_MIN) & (dt < T_MAX)]
+            if dt.size >= 3:
+                d0 = dt - dt.mean(); a += list(d0[:-1]); b += list(d0[1:])
+        cv = -np.mean(np.array(a) * np.array(b)) if len(a) >= 30 else np.nan
+        out.append(float(np.sqrt(max(cv, 0.0))) if np.isfinite(cv) else np.nan)
+    if not np.isfinite(out[0]):                                    # too few pre-TTX cycles: use the post-washout value
+        out[0] = out[2]
+    return out                                                     # [pre, TTX, post]
+
+
+def phases(inp):
+    bnds = EP.bounds(inp["T"], inp["ttx"], inp["wash"])
+    return np.array([EP.epoch_peak_phase([np.asarray(p) for p in pc], inp["T"], bnds, 1.0) for pc in inp["peaks"]]).T
+
+
+# ─── estimator ───────────────────────────────────────────────────────────────────────────────────
+def intervals(inp, PH=None):
+    """Rows (cell, receiver group, bin index, y, X_core, X_shell, interval index within the cell's epoch)."""
+    T, ttx, wash = inp["T"], inp["ttx"], inp["wash"]; ens = inp["ens"]; om = inp["om"]
+    PH = phases(inp) if PH is None else PH
+    E = np.exp(1j * PH); ok = np.isfinite(PH); E[~ok] = 0
+    sums = np.array([E[:, ens == e].sum(1) for e in range(4)]); cnts = np.array([ok[:, ens == e].sum(1) for e in range(4)])
+    B = bins(ttx, wash); rows = []
+    for c in range(ens.size):
+        e = ens[c]; L = e // 2; core = e % 2 == 0
+        Zloo = []
+        for f in range(4):                                             # leave-one-out ensemble fields
+            s_, n_ = sums[f].copy(), cnts[f].astype(float).copy()
+            if f == e:
+                s_ = s_ - E[:, c]; n_ = n_ - ok[:, c]
+            Zloo.append(np.where(n_ > 0, s_ / np.maximum(n_, 1), np.nan))
+        Sc = 0.5 * (Zloo[0] + Zloo[2]) if core else Zloo[2 * L]
+        Ss = Zloo[2 * L + 1]
+        for ep in range(3):
+            tp = np.asarray(inp["peaks"][c][ep])
+            for k in range(tp.size - 1):
+                a, b = tp[k], tp[k + 1]; Tk = b - a
+                if not (T_MIN < Tk < T_MAX):
+                    continue
+                h = np.arange(int(np.ceil(a)), int(np.floor(b)) + 1); h = h[(h >= 0) & (h < T)]
+                th = 2 * np.pi * (h - a) / Tk                          # own phase, linear between its peaks
+                dc = np.imag(Sc[h] * np.exp(-1j * th)); ds = np.imag(Ss[h] * np.exp(-1j * th))
+                m = np.isfinite(dc) & np.isfinite(ds)
+                if m.sum() < MIN_HOURS:
+                    continue
+                mid = 0.5 * (a + b); bi = next(j for j, (_, lo, hi) in enumerate(B) if lo <= mid < hi)
+                rows.append((c, 0 if core else 1, bi, 2 * np.pi / Tk - om[c], dc[m].mean(), ds[m].mean(), ep, k))
+    return np.array(rows, float)
+
+
+def _iv_lags(R):
+    """Instrument columns: the regressors of the same cell's interval k−2 in the same epoch (NaN if missing)."""
+    Z = np.full((R.shape[0], 2), np.nan)
+    key = {(int(r[0]), int(r[6]), int(r[7])): j for j, r in enumerate(R)}
+    for j, r in enumerate(R):
+        jj = key.get((int(r[0]), int(r[6]), int(r[7]) - 2))
+        if jj is not None:
+            Z[j] = R[jj, 4:6]
+    return Z
+
+
+def regress(R, Z=None, cells=None):
+    """Per (receiver group, bin): OLS and IV coefficients (core source, shell source). cells: bootstrap weights."""
+    nb = int(R[:, 2].max()) + 1 if R.size else 0
+    out = np.full((2, nb, 2, 3), np.nan)              # group, bin, (OLS, IV), (K_core-source, K_shell-source, sum)
+    w = np.ones(R.shape[0]) if cells is None else cells[R[:, 0].astype(int)]
+    for gr in (0, 1):
+        for b in range(nb):
+            m = (R[:, 1] == gr) & (R[:, 2] == b) & (w > 0)
+            if m.sum() < 15:
+                continue
+            y = R[m, 3]; X = np.column_stack([np.ones(m.sum()), R[m, 4], R[m, 5]]); ww = np.sqrt(w[m])
+            try:
+                out[gr, b, 0, :2] = np.linalg.lstsq(X * ww[:, None], y * ww, rcond=None)[0][1:]
+            except np.linalg.LinAlgError:
+                pass
+            if Z is not None:
+                zz = Z[m]; mm = np.all(np.isfinite(zz), axis=1)
+                if mm.sum() >= 15:
+                    Zi = np.column_stack([np.ones(mm.sum()), zz[mm]]) * ww[mm, None]
+                    Xi = X[mm] * ww[mm, None]; yi = y[mm] * ww[mm]
+                    Xh = Zi @ np.linalg.lstsq(Zi, Xi, rcond=None)[0]   # first stage
+                    out[gr, b, 1, :2] = np.linalg.lstsq(Xh, yi, rcond=None)[0][1:]
+    out[..., 2] = out[..., 0] + out[..., 1]
+    return out
+
+
+def estimate(inp, n_boot, seed, PH=None):
+    R = intervals(inp, PH); Z = _iv_lags(R); est = regress(R, Z)
+    rng = np.random.default_rng(seed); N = inp["ens"].size; boot = []
+    for _ in range(n_boot):
+        cnt = np.bincount(rng.integers(0, N, N), minlength=N).astype(float)
+        boot.append(regress(R, Z, cnt))
+    boot = np.array(boot) if boot else np.full((1,) + est.shape, np.nan)
+    n_obs = np.array([[int(np.sum((R[:, 1] == gr) & (R[:, 2] == b))) for b in range(est.shape[1])] for gr in (0, 1)])
+    return dict(est=est, lo=np.nanpercentile(boot, 2.5, axis=0), hi=np.nanpercentile(boot, 97.5, axis=0), n_obs=n_obs,
+                bins=[b[0] for b in bins(inp["ttx"], inp["wash"])])
+
+
+# ─── model-implied coupling per bin and synthetic validation ─────────────────────────────────────
+def model_coupling(i, model, ttx, wash):
+    """Bin averages of ρ(t)·K (and the slice-wide washout transient, added to both sources' scale) of a fit."""
+    f = os.path.join(C4.OUT, f"scn{i}_{model}{C4.TAG}_fit.npy")
+    if not os.path.exists(f):
+        return None
+    p = np.load(f, allow_pickle=True).item()["params"]
+    K = dict(K_cc=p["K_cc"], K_sc=p["eps"] * p["K_cs"], K_cs=p["K_cs"], K_ss=p["K_ss"])
+    out = np.full((2, len(bins(ttx, wash)), 3), np.nan)
+    for b, (_, lo, hi) in enumerate(bins(ttx, wash)):
+        t = np.arange(max(lo, ttx - 72), min(hi, wash + 240), 0.25)
+        r = C4.rho_any(p, i, t, float(ttx), float(wash)).mean()
+        for gr, (kc, ks) in enumerate(PAIRS.values()):
+            out[gr, b] = [r * K[kc], r * K[ks], r * (K[kc] + K[ks])]
+    return out
+
+
+def simulate_cells(i, p, sigma, seed, offset=0.0):
+    """One microscopic realisation of fit p (real cell counts): noisy peak times per epoch per cell (as data_inputs).
+    offset: SD (h) of a static per-cell shift of all its peak times (waveform / reporter offset between the PER2 peak
+    and the clock phase; persistent, so the lag-2 instrument cannot remove it)."""
+    g, tg, mdl, prep, z0, ti = C4.context(i)
+    rng = np.random.default_rng(seed); ne = tg["n"].astype(int); ens = np.repeat(np.arange(4), ne); N = ens.size
+    om = np.empty(N); th = np.empty(N)
+    for e in range(4):
+        c = np.where(mdl["ens"] == e)[0]; wc = mdl["w"][c] / mdl["w"][c].sum(); cols = np.where(ens == e)[0]
+        k = c[rng.choice(c.size, size=cols.size, p=wc)]
+        om[cols] = mdl["Om"][k] + mdl["De"][k] * np.tan(np.pi * (rng.random(k.size) - 0.5))
+        r = np.clip(np.abs(z0[k]), 1e-9, 1 - 1e-9)
+        th[cols] = np.angle(z0[k]) + 2 * np.arctan((1 - r) / (1 + r) * np.tan(np.pi * (rng.random(k.size) - 0.5)))
+    om = np.clip(om, 2 * np.pi / 34, 2 * np.pi / 16)                              # keep single cycles in band
+    eta = np.tan(np.pi * (rng.random(N) - 0.5))
+    G = C4.coupling_matrix(p) * np.exp(-1j * p["alpha"])
+    Em = np.zeros((N, 4)); Em[np.arange(N), ens] = 1 / ne[ens]
+    ttx, wash = float(g["ttx"]), float(g["wash"]); t0, t1 = int(ti[0]), int(ti[-1])
+    n = int(round((t1 - t0) / DT_SIM)); tt = t0 + DT_SIM * np.arange(n + 1)
+    rg = C4.rho_any(p, i, tt, ttx, wash)
+    gtr = np.where(tt >= ttx, p.get("g_tr", 0.0) * np.exp(-np.clip(tt - ttx, 0, None) / p.get("tau_tr", 1.0)), 0.0)
+    kw = np.where(tt >= wash, p.get("K_w", 0.0) * np.exp(-np.clip(tt - wash, 0, None) / p.get("tau_w", 1.0)), 0.0)
+    ea = np.exp(-1j * p["alpha"])
+
+    def f(j, th):
+        z = np.exp(1j * th); H = rg[j] * ((z @ Em) @ G.T)[ens] + kw[j] * ea * z.mean()
+        return om + eta * gtr[j] + np.imag(H * np.conj(z))
+    TH = np.empty((n + 1, N)); TH[0] = th
+    for j in range(n):                                                           # Heun (rg/gtr/kw on the 0.25-h grid)
+        k1 = f(j, th); k2 = f(min(j + 1, n), th + DT_SIM * k1); th = th + 0.5 * DT_SIM * (k1 + k2); TH[j + 1] = th
+    bnd = [(t0, ttx), (ttx, wash), (wash, t1 + 1)]; peaks = []; shift = rng.normal(0, offset, N)
+    for c in range(N):
+        u = TH[:, c] / (2 * np.pi); lv = np.arange(np.ceil(u.min()), np.floor(u.max()) + 1)
+        tc = np.array([tt[np.argmax(u >= v)] - DT_SIM * (u[np.argmax(u >= v)] - v) /
+                       max(u[np.argmax(u >= v)] - u[max(np.argmax(u >= v) - 1, 0)], 1e-9) for v in lv])
+        tc = np.sort(tc[tc > tt[0]])
+        pc = []
+        for e_, (a, b) in enumerate(bnd):
+            q = tc[(tc >= a) & (tc < b)]; q = q + shift[c] + rng.normal(0, sigma[e_], q.size)
+            pc.append(np.sort(q[(q >= a) & (q < b)]))
+        peaks.append(pc)
+    se = np.asarray(tg["se"])[np.argsort(tg["ens"], kind="stable")]                 # per-cell SE (c/d), ensemble order
+    om_hat = om + rng.normal(0, 1, N) * 2 * np.pi * se / 24                         # ω_i as estimated under TTX
+    return dict(peaks=peaks, ens=ens, om=om_hat, T=int(g["T"]), ttx=int(ttx), wash=int(wash))
+
+
+def run(slices, stages, truth, n_boot, offset=0.0):
+    f = os.path.join(OUT, "results.npy")
+    res = np.load(f, allow_pickle=True).item() if os.path.exists(f) else {}
+    for i in slices:
+        t_ = time.time(); inp = data_inputs(i); sig = timing_noise(inp["peaks"], inp["ttx"], inp["wash"])
+        r = res.setdefault(i, {}); r["sigma"] = sig
+        print(f"SCN{i}: peak-timing σ pre/TTX/post = " + "/".join(f"{s:.2f}" for s in sig) + " h", flush=True)
+        if "synth" in stages:
+            pf = os.path.join(C4.OUT, f"scn{i}_{truth}{C4.TAG}_fit.npy")
+            p = np.load(pf, allow_pickle=True).item()["params"]
+            sim = simulate_cells(i, p, sig, SEED + i, offset)
+            r["synth"] = estimate(sim, n_boot, SEED + 10 * i); r["truth"] = model_coupling(i, truth, inp["ttx"], inp["wash"])
+            r["truth_model"] = truth
+        if "data" in stages:
+            r["data"] = estimate(inp, n_boot, SEED + 20 * i)
+            r["models"] = {m: model_coupling(i, m, inp["ttx"], inp["wash"]) for m in ("tr", "wr")}
+        np.save(f, res, allow_pickle=True)
+        for key in ("synth", "data"):
+            if key in r and key in stages:
+                e = r[key]
+                for gr, (gn, (kc, ks)) in enumerate(zip(PAIRS, PAIRS.values())):
+                    print(f"   [{key}] {gn} receivers ({kc} | {ks}; OLS / IV; n):", flush=True)
+                    for b, bn in enumerate(e["bins"]):
+                        tr_ = r.get("truth") if key == "synth" else None
+                        tru = f" | truth {tr_[gr, b, 0]:.3f} {tr_[gr, b, 1]:.3f} Σ {tr_[gr, b, 2]:.3f}" if tr_ is not None else ""
+                        print(f"      {bn:10s} OLS {e['est'][gr, b, 0, 0]:+.3f} {e['est'][gr, b, 0, 1]:+.3f}  IV "
+                              f"{e['est'][gr, b, 1, 0]:+.3f} [{e['lo'][gr, b, 1, 0]:+.3f}, {e['hi'][gr, b, 1, 0]:+.3f}] "
+                              f"{e['est'][gr, b, 1, 1]:+.3f} | Σ OLS {e['est'][gr, b, 0, 2]:+.3f} IV {e['est'][gr, b, 1, 2]:+.3f} "
+                              f"[{e['lo'][gr, b, 1, 2]:+.3f}, {e['hi'][gr, b, 1, 2]:+.3f}]  n {e['n_obs'][gr, b]}{tru}", flush=True)
+        print(f"   [{time.time() - t_:.0f} s]", flush=True)
+    return res
+
+
+def figure(slices):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from prl_style import set_prl_style, PNAS_DOUBLE
+    set_prl_style("pnas")
+    res = np.load(os.path.join(OUT, "results.npy"), allow_pickle=True).item()
+    fig, ax = plt.subplots(4, len(slices), figsize=(PNAS_DOUBLE, 6.5), squeeze=False, sharex=True,
+                           gridspec_kw=dict(hspace=0.25, wspace=0.35, left=0.08, right=0.99, top=0.95, bottom=0.12))
+    lab = ["K_cc (core←core)", "K_sc (core←shell)", "K_cs (shell←core)", "K_ss (shell←shell)"]
+    for k, i in enumerate(slices):
+        r = res.get(i, {})
+        for row, (gr, s) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
+            a = ax[row, k]; a.axhline(0, color="0.6", lw=0.5)
+            for key, col, off in (("data", "k", 0.0), ("synth", "#1f77b4", 0.2)):
+                if key not in r:
+                    continue
+                e = r[key]; xb = np.arange(len(e["bins"])) + off
+                a.errorbar(xb, e["est"][gr, :, 1, s], yerr=[e["est"][gr, :, 1, s] - e["lo"][gr, :, 1, s],
+                           e["hi"][gr, :, 1, s] - e["est"][gr, :, 1, s]], fmt="o", ms=2.5, color=col, lw=0.7,
+                           label=f"{key} (IV)" if row == 0 and k == 0 else None)
+                a.plot(xb, e["est"][gr, :, 0, s], "x", ms=3, color=col, label=f"{key} (OLS)" if row == 0 and k == 0 else None)
+            if r.get("truth") is not None:
+                a.plot(np.arange(r["truth"].shape[1]) + 0.2, r["truth"][gr, :, s], "_", ms=8, mew=1.5, color="#1f77b4")
+            for m, col in (("tr", "#d62728"), ("wr", "#2ca02c")):
+                mc = r.get("models", {}).get(m)
+                if mc is not None:
+                    a.plot(np.arange(mc.shape[1]), mc[gr, :, s], "_", ms=8, mew=1.5, color=col,
+                           label=f"fit {m}" if row == 0 and k == 0 else None)
+            if k == 0:
+                a.set_ylabel(lab[row], fontsize=6)
+            if row == 0:
+                a.set_title(f"SCN{i}", fontweight="bold")
+            if row == 3 and "data" in r:
+                a.set_xticks(range(len(r["data"]["bins"]))); a.set_xticklabels(r["data"]["bins"], rotation=60, fontsize=5)
+    ax[0, 0].legend(frameon=False, fontsize=5)
+    for ext in ("png", "pdf"):
+        fig.savefig(os.path.join(OUT, f"coupling_inference.{ext}"), dpi=250)
+
+
+if __name__ == "__main__":
+    arg = lambda k, d_, t=str: t(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else d_
+    slices = arg("--slices", [1, 2, 3, 4], lambda s_: [int(v) for v in s_.split(",")])
+    stages = [s for s in ("synth", "data") if s in sys.argv]
+    if stages:
+        run(slices, stages, arg("--truth", "tr"), arg("--boot", 200, int), arg("--offset", 0.0, float))
+    if "figure" in sys.argv:
+        figure(slices)

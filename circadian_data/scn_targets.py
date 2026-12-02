@@ -22,8 +22,11 @@ Per slice (cells rhythmic under TTX, scn_common.process — the same cell set as
            is piecewise linear and spreads a change over about ±1 cycle) and where R is undefined.
   PH       per-cell phases (for the initial state of the simulations; NaN before the first peak).
 Cached in data_paths.MPMF/circadian_data/targets/scn<i>_target.npz (delete to rebuild).
+v3 (2026-12-01, build_v3 / load(i, version="_v3"), cached as scn<i>_target_v3.npz): phases that never cross a treatment
+change (no interpolation from the last TTX peak to the first post-washout peak) and a phase-coverage mask around
+washout; same cells, ω_i and ceiling noise scale. Used by scn_coreshell4.py --v3.
 
-    PATH="$HOME/conda/envs/pycobi/bin:$PATH" python scn_targets.py [--slices 1,2,3,4,5]   # build / refresh cache
+    PATH="$HOME/conda/envs/pycobi/bin:$PATH" python scn_targets.py [--slices 1,2,3,4,5] [--v3]   # build / refresh cache
 """
 import os, sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -96,6 +99,38 @@ def build(i):
     return out
 
 
+COV_MIN = 0.8           # v3 mask: minimum fraction of cells with a defined (non-crossing) phase
+
+
+def build_v3(i):
+    """v3 targets (2026-12-01): as build, but the per-cell phases never cross a treatment change (EP.process
+    cross=False: within-epoch interpolation, ≤ 1 period of forward extrapolation after an epoch's last peak). The
+    default (v2) phases interpolate from each cell's last TTX peak to its first post-washout peak, so the one-cycle
+    collapse after washout leaks back over the last 1–2 days of TTX (SCN_REVIEW §34). Same cells, ω_i and ceiling
+    noise scale as the default targets (no recalibration). Mask: valid window, ±MASK_H around TTX application (as
+    before), finite R and c, and hours where < COV_MIN of the cells have a phase — around washout this replaces the
+    ±MASK_H window by the gap from the cells' last TTX peaks (+ ≤ 1 period) to their first post-washout peaks."""
+    import scn_pipeline_validation as V
+    g2 = load(i); d = S.process(i); T = d["T"]; ttx, wash = d["ttx"], d["wash"]; t = np.arange(T)
+    cells = g2["cells"]; lobe = g2["lobe"]; sel = np.zeros(d["N"], bool); sel[cells] = True
+    PH = EP.process(d["X"][:, cells], ttx, wash, cross=False, **PIPE)["PH"]
+    R, RA, RB = _lobe_R(PH, lobe)
+    ZA, ZB = mean_field(PH[:, lobe == 0]), mean_field(PH[:, lobe == 1])
+    s = float(g2["noise_scale"]); C = []
+    for k in range(N_CEIL):
+        trend, A, noise, kick, Theta = V.ground_truth_inputs(d, sel, 1.0, np.random.default_rng(SEED + 100 * i + k))
+        xs = trend + A * np.cos(V.true_phases(d, sel, Theta, "sync", kick))
+        C.append(_lobe_R(EP.process(xs + s * noise, ttx, wash, cross=False, **PIPE)["PH"], lobe))
+    c, cA, cB = np.nanmean(np.array(C), axis=0)
+    v0, v1 = S.valid_window(T); cov = np.isfinite(PH).mean(1)
+    mask = ((t >= v0) & (t < v1) & (np.abs(t - ttx) >= MASK_H) & (cov >= COV_MIN) & np.isfinite(R)
+            & np.isfinite(RA) & np.isfinite(RB) & np.isfinite(c)).astype(float)
+    out = dict(g2, PH=PH, R=R, RA=RA, RB=RB, ZA=ZA, ZB=ZB, dpsi=np.angle(ZA * np.conj(ZB)), c=c, cA=cA, cB=cB,
+               mask=mask, coverage=cov, version="v3")
+    np.savez_compressed(os.path.join(OUT, f"scn{i}_target_v3.npz"), **out)
+    return out
+
+
 def start_hour(d, t_min=None, frac=0.9):
     """First hour ≥ t_min (default: start of the valid window) at which ≥ frac of the cells have a defined phase
     (the peak phase is NaN before a cell's first peak); simulations start there from the measured state."""
@@ -105,10 +140,11 @@ def start_hour(d, t_min=None, frac=0.9):
     return int(ok[0]) if ok.size else t_min
 
 
-def load(i, rebuild=False):
-    f = os.path.join(OUT, f"scn{i}_target.npz")
+def load(i, rebuild=False, version=""):
+    """Default (v2) targets, or version="_v3" (phases that do not cross treatment changes; build_v3)."""
+    f = os.path.join(OUT, f"scn{i}_target{version}.npz")
     if rebuild or not os.path.exists(f):
-        return build(i)
+        return build_v3(i) if version == "_v3" else build(i)
     z = np.load(f)
     return {k: (z[k].item() if z[k].ndim == 0 else z[k]) for k in z.files}
 
@@ -116,7 +152,7 @@ def load(i, rebuild=False):
 if __name__ == "__main__":
     arg = lambda k, d_, t=str: t(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else d_
     for i in arg("--slices", list(S.SLICES), lambda s_: [int(v) for v in s_.split(",")]):
-        g = build(i)
+        g = build_v3(i) if "--v3" in sys.argv else build(i)
         e = {n: tuple(g["epochs"][k]) for k, n in enumerate(("pre", "ttx", "wash"))}
         m = lambda x, a, b: np.nanmean(np.where(g["mask"][a:b] > 0, x[a:b], np.nan))
         print(f"SCN{i}: {g['cells'].size} cells ({g['n_dropped']} dropped: period outside band), noise scale "
