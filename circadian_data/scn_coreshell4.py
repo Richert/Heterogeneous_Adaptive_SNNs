@@ -37,6 +37,9 @@ Models: "base" (9 parameters: K_cc, K_cs, K_ss, ε, α, f_ttx, u_rec, f_wash, f_
         time course: each lobe relaxes from its own block level to f_post after washout); measured widths
         throughout, 12 parameters. §40: in SCN1, lobe B stays more coherent than its own frequencies predict.
         Seeded from wrn (λ = 1).
+        "wrwth" (SCN_REVIEW §43) = wrwt fitted WITHOUT the post-washout core–shell phase term ("fix:hold=1"): a
+        held-out test of the shell-locking distance — the post-washout shell drift (§34 κ/Δω) is then not fitted.
+        Half the starts reuse wrwt's TTX/washout-kick parameters with ALL couplings drawn fresh (SEED_FRESH), half generic.
 --v3: targets whose per-cell phases never cross a treatment change (scn_targets.build_v3; the default targets
 interpolate from the last TTX peak to the first post-washout peak, which fakes a coherence rise before washout) with a
 phase-coverage mask around washout; cached as scn<i>_target4_v3.npz, fits saved with tag _v3.
@@ -114,13 +117,17 @@ WS = ("s_cA", "s_sA", "s_cB", "s_sB")
 MODELS = dict(base=BASE, tr=BASE + ("g_tr", "tau_tr"), trl=BASE + ("g_tr", "tau_tr", "lam"), px=PX,
               pxtr=PX + ("g_tr", "tau_tr"), wr=WR, wrr=BASE + ("g_tr", "tau_tr", "K_w", "tau_w"),
               wrn=WR + ("fix:fn=1",), wrw=WR + WS + ("fix:fn=1",), wrwt=WR + WS + ("fix:fn=1", "fix:wttx=1"),
-              wrl=WR + ("lam", "fix:fn=1"))
+              wrl=WR + ("lam", "fix:fn=1"),
+              wrwth=WR + WS + ("fix:fn=1", "fix:wttx=1", "fix:hold=1"))
 # wrwt (2026-12-02, SCN_REVIEW §39–40): the factors act ONLY during TTX (t_ttx ≤ t < t_wash); before TTX and after
 # washout the ensembles keep their measured widths. §39: s_e > 1 are not static intrinsic widths but a TTX-specific
 # dephasing, so the coupled epochs (and the couplings used downstream) should see the measured widths.
 # Seeds: half of the starts are perturbations of the first model's fit; later models contribute only the factors WS.
 SEED_FROM = dict(wrn=("wr",), wrw=("wr",), wrwt=("wrw",),   # wrwt: the wrw optimum is the better seed (smoke test)
-                 wrl=("wrn",))
+                 wrl=("wrn",), wrwth=("wrwt",))
+# keys drawn FRESH (around START, as the generic starts) in every seeded start: wrwth must not inherit the coupling
+# that wrwt fitted with the post-washout phase term (only the TTX / washout-kick parameters are reused)
+SEED_FRESH = dict(wrwth=("K_cc", "K_cs", "K_ss", "eps", "alpha", "f_post"))
 for _b in BETA_GRID:
     MODELS[f"pxtr_b{_b:g}"] = tuple(k for k in PX if k != "beta") + ("g_tr", "tau_tr", f"fix:beta={_b:g}")
 START = dict(K_cc=0.3, K_cs=0.15, K_ss=0.05, eps=0.05, alpha=0.0, f_ttx=0.05, u_rec=0.8, f_wash=1.5, f_post=0.8,
@@ -377,7 +384,8 @@ def loss(x, keys, i, detail=False):
         var = 1 / (2 * tg["n"][c] * np.maximum(tg["R"][c][ti], 1e-3) ** 2) + \
             1 / (2 * tg["n"][s] * np.maximum(tg["R"][s][ti], 1e-3) ** 2) + SIG0 ** 2
         e_ = SIG_R ** 2 * np.angle(np.exp(1j * (dm - dd))) ** 2 / var
-        ph.append(np.where(msk & np.isfinite(e_), e_, 0.0))
+        keep = (ti < float(g["wash"])) if p.get("hold", 0.0) > 0 else True      # wrwth: no post-washout phase
+        ph.append(np.where(msk & np.isfinite(e_) & keep, e_, 0.0))
     fterm = sum(((F.collective_frequency(Z[a - ti[0]:b - ti[0]]) - nu) / F.SIGMA_NU) ** 2
                 for (a, b), nu in zip(prep["stretches"], prep["nu"]))
     L = (eR.sum() + 0.5 * (ph[0] + ph[1]).sum() + fterm) / n
@@ -421,7 +429,14 @@ def fit(slices, models, n_starts, procs):
                     q_ = np.load(s_, allow_pickle=True).item()["params"]; p0.update({k: q_[k] for k in WS if k in q_})
                 x_seed = to_x(p0, keys)
                 n_s = n_starts // 2
-                X0 = [x_seed] + [x_seed + rng.normal(0, 0.5, nf) for _ in range(n_s - 1)] + X0[:n_starts - n_s]
+                fresh = [j for j, k_ in enumerate(free_keys(keys)) if k_ in SEED_FRESH.get(name, ())]
+                if fresh:
+                    def _draw():
+                        x_ = x_seed + rng.normal(0, 0.5, nf)          # couplings: as the generic starts
+                        x_[fresh] = x_start[fresh] + rng.normal(0, 1.2, len(fresh)); return x_
+                    X0 = [_draw() for _ in range(n_s)] + X0[:n_starts - n_s]
+                else:
+                    X0 = [x_seed] + [x_seed + rng.normal(0, 0.5, nf) for _ in range(n_s - 1)] + X0[:n_starts - n_s]
                 print(f"[fit {name}] SCN{i}: {n_s} starts seeded from " + " + ".join(os.path.basename(s_) for s_ in src),
                       flush=True)
             jobs += [(i, keys, x0, mi, 1e-4, 1e-7) for x0 in X0]
@@ -468,7 +483,7 @@ def figure(slices, models):
     fig, ax = plt.subplots(4, len(slices), figsize=(PNAS_DOUBLE, 6.4), sharex="col", squeeze=False,
                            gridspec_kw=dict(hspace=0.15, wspace=0.3, left=0.07, right=0.99, top=0.95, bottom=0.07))
     col = dict(core="#08519c", shell="#e6550d")
-    ls = dict(base="-", tr="--", trl="-", px=":", pxtr="-.", wr="-", wrr=":", wrn="--", wrw="-", wrwt="--", wrl=":")
+    ls = dict(base="-", tr="--", trl="-", px=":", pxtr="-.", wr="-", wrr=":", wrn="--", wrw="-", wrwt="--", wrl=":", wrwth=":")
     for k, i in enumerate(slices):
         g, tg, model, prep, z0, ti = context(i)
         td = np.arange(int(g["T"])) / 24

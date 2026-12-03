@@ -1671,3 +1671,41 @@ What remains:
 1. Rerun the downstream analyses with the wrwt couplings for SCN1–3.
 2. Compare with the data-based κ/Δω (§34).
 3. Regenerate Fig. 4 (SCN1–3, wrwt).
+
+## 42. Downstream analyses with wrwt, and the drift comparison (2026-12-03; dynamics, PyCoBi, SNIC; `coreshell4/dynamics_wrwt/`, `pycobi/*wrwt*`)
+
+**Network:** the post-washout wrwt couplings with the measured widths (SCN1–3, v3).
+
+| | x_post | Shell-locking fold x_f (PyCoBi) | x_post / x_f | Beat-period slope below the fold |
+|---|---|---|---|---|
+| SCN1 | 11.32 | 12.77 | **0.886** (below; lobe-A shell beats) | −0.487 |
+| SCN2 | 11.93 | 8.02 (second LP at 8.45) | **1.487** (locked) | n/a¹ |
+| SCN3 | 21.10 | 19.79 | **1.066** (just above; lobe-B shell) | −0.503 |
+
+¹ SCN2: between the two folds and below them, a lower locked branch coexists. The synchronised start of the SNIC
+script lands there, so it measures no beat. PyCoBi's stable limit cycle from the Hopf point at x = 4.56 reaches the
+fold at 8.02 with period → 2·10⁴ h, which is SNIC-like.
+
+**Comparison with the data-based κ/Δω from the post-washout shell drift (§34; Adler inversion, model-light):**
+
+| | Data κ/Δω | wrwt x_post / x_f | tr v2 (§28) |
+|---|---|---|---|
+| SCN1 | 0.86 | 0.886 | 0.93 |
+| SCN2 | 1.51 | 1.487 | 1.23 |
+| SCN3 | 1.03 | 1.066 | 1.26 |
+
+- All three slices agree within 1.5–3.5 % (tr v2: 8–22 %), with the same ordering SCN1 < SCN3 < SCN2.
+- The model puts SCN1 just below shell locking, SCN3 at the threshold and SCN2 well inside the locked regime, as the
+  data's drift rates say.
+- **Caveat: this is not fully held out.** The fit's phase term includes the post-washout shell lead, whose growth
+  rate is what the data estimate inverts. The agreement shows that the full LMMF (measured mixtures, fitted structure)
+  and the two-oscillator Adler reading of the drift are mutually consistent. A held-out version would refit wrwt
+  without the post-washout phase term (or without post-washout data after the first day) and then predict the drift.
+- SCN3's post-washout K_cc is still poorly bounded (near-optimum range 0.43–5.3 rad/h), so its x_post/x_f is less
+  certain than the table suggests.
+
+**Entrainment and jet lag** (light to the cores only) are qualitatively as with tr (§27):
+- At x_post: all ensembles locked on 8–17 % of the (f_d, F) grid, cores only on 20–25 %.
+- Re-entrainment is slower after advances (east) than delays, and the shells lag the cores by 3–8 days.
+- SCN3 after +8 h: core 26 d / shell 30 d (tr: 11 / 18). It sits just above the shell-locking SNIC, so it is the most
+  sensitive slice.
