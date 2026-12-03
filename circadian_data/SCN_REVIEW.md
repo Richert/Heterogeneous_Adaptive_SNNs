@@ -1277,3 +1277,89 @@ the bound from the first post-washout peak IQR).
   washout); `wr` and `scn_washout_reset` cover it.
 - Side finding: the tr fit puts SCN1's first post-washout peak at +0.6 h vs +8.1 h in the data (absolute phase is only
   weakly constrained by the collective-frequency term).
+
+## 35. Fits on the v3 targets: tr vs wr vs wrr (2026-12-02, server; `scn_coreshell4.py --v3 --models tr,wr,wrr`)
+
+The first server run produced no fits: with v3 targets, small shells lack phases for some masked hours, every loss was
+non-finite and the save step crashed (fixed in a01747a: the loss mask also requires the four ensemble targets).
+
+**Loss (×10⁻³; v3 targets and mask, not comparable with v2):**
+
+| | SCN1 | SCN2 | SCN3 | SCN4 | Total |
+|---|---|---|---|---|---|
+| tr (11 p.) | 4.46 | 4.58 | 3.71 | 3.44 | 16.19 |
+| wr (11 p.) | 3.93 | 4.60 | 3.37 | 3.45 | 15.35 (−5 %) |
+| wrr (13 p.) | 3.76 | 4.30 | 3.14 | 3.43 | 14.64 (−10 %) |
+
+The best starts agree to ≤ 1 % (SCN2 wrr: 2 %).
+
+**Readings:**
+1. **Without the interpolation artefact, the recovery ramp and the capped rebound are not needed.** wr (block → f_post,
+   plus a slice-wide washout transient) beats tr in SCN1 (−12 %) and SCN3 (−9 %) at equal parameter count and ties in
+   SCN2/4. tr on v3 still uses a short ramp into a rebound at the cap (SCN1, SCN3: f_wash = 5, ramp from 10–22 h before
+   washout), i.e. its only way to make a strong transient; it raises the model R before washout inside the masked gap,
+   where the v3 data keep falling. wrr gains 4.6 % over wr with two more parameters by the same device. **wr is the
+   preferred model.**
+2. **The washout transient is a near-instantaneous reset:** K_w = 1.1 / 3.3 / 2.6 rad/h with τ_w = 3 / 1 / 1 h (SCN1–3;
+   τ_w at its lower bound in SCN2/3). The data constrain only its effect (all ensembles coherent and aligned by the
+   first unmasked hour, +7–17 h), not its shape.
+3. **Post-washout shell lead:** wr reproduces its slow growth after the reset (SCN1 lobe A +0.2 → +3.0 h vs data
+   +0.7 → +2.5 h over 12–72 h; SCN3 −0.2/+0.3 → +2.4/+3.2 vs +0.4/+1.1 → +2.2/+3.2). tr keeps SCN1 lobe B fixed at +2.1 h
+   and starts SCN3 lobe A at −1.5 h.
+4. **Couplings (wr, post-washout, rad/h; range over starts within 5 %):**
+
+   | | K_cc | K_cs | K_ss |
+   |---|---|---|---|
+   | SCN1 | 0.19 [0.17–0.21] | 0.021 [0.013–0.021] | 0.095 [0.08–0.13] |
+   | SCN2 | 0.23 [0.22–0.24] | 0.018 [0.001–0.018] | 0.049 [0.04–0.05] |
+   | SCN3 | 5.3 [0.5–5.3], unidentified (core at ceiling) | 0.019 [0.013–0.020] | 0.45 [0.24–0.50] |
+   | SCN4 | degenerate (K_cs = K_sc = 0.087, K_cc ≈ 0) | | |
+
+   Weak core→shell coupling (0.018–0.021 rad/h) is robust across slices, models and target versions.
+5. **TTX block:** f_ttx at its bound 1e-4 in SCN2/3; SCN1 0.043 (K_cc f_ttx ≈ 0.013 rad/h), within the single-cell
+   bound of ≤ 0.02–0.03 rad/h (§34).
+6. **Still open:** the onset transient g_tr is still used in SCN1 (0.018, τ 20 h) and SCN2 (0.008, τ 38 h), and might
+   be a measurement effect of the amplitude collapse. SCN3's K_cc and SCN4's structure are unidentified.
+
+**Next:** downstream analyses (shell-locking SNIC distance, entrainment, jet lag) with the wr couplings. Compare the
+model's distance to the SNIC with the data-based κ/Δω from the post-washout shell drift (0.86 / 1.51 / 1.03 for
+SCN1–3, §34) as a held-out check.
+
+## 36. Dorsoventral orientation from Abel et al. 2016, Fig. S6; SCN1–3 focus (2026-12-02, `scn_orientation.py`; `orientation/`)
+
+**Problem:** the data set has no orientation metadata, and the slices are stored at different rotations. The
+core/shell labels so far were purely functional: shell = the faster side of the frequency-searched split, checked
+against MIC degree.
+
+**Method.** Abel et al. 2016 Fig. S6B (PMC4843423) shows all five MIC node-degree maps with "the third ventricle
+oriented at the top of each network", i.e. dorsal up.
+- Our ttx_wash cells, coloured by MIC degree (README thresholds), are rotated in 2° steps, with and without mirroring.
+- Each candidate is grid-correlated with the digitised panel (8×8 grid; cell density + mean degree).
+- **Rotation alone wins in every slice:** r = 0.82–0.95 for density and 0.93–0.97 for degree. The best mirrored
+  candidates score 1.02–1.43, against 1.76–1.90.
+- The dorsal direction lies within 1–7° of the axis perpendicular to the inter-lobe line, as anatomy requires.
+- `scn_orientation.display(i)` returns the transform into Abel's display frame (dorsal up).
+
+**Where the frequency-defined shell lies:**
+
+| | Shell direction (0° dorsal, +90° medial) | Shell cells in the dorsal half | TTX f vs dorsal coordinate | Dorsal − ventral third (c/d) |
+|---|---|---|---|---|
+| SCN1 | +17° | 99 % | ρ +0.33 (p 5e-11) | +0.041 |
+| SCN2 | +46° | 86 % | ρ +0.25 (p 2e-4) | +0.042 |
+| SCN3 | +32° | 98 % | ρ +0.11 (p 0.05) | +0.042 |
+| SCN4 | −171° (ventral) | 0 % | ρ −0.30 | −0.021 |
+| SCN5 | +171° (ventral) | 5 % | ρ −0.33 | −0.016 |
+
+- **SCN1–3:** the fast, sparsely connected group is the anatomical dorsomedial shell. Along the pre-specified
+  anatomical axis, the dorsal third is faster by about 0.04 c/d (≈ 1 h of period). Taylor et al. 2017 report 0.6 h.
+- **SCN2:** significant on the anatomical axis, although its searched split was not (p = 0.46).
+- **SCN4/5:** the fast group is the ventral edge. That group is also sparse in MIC, so the earlier MIC check passed
+  there for the wrong anatomical reason.
+- **MIC hubs** sit in the middle third in every slice (Abel's "central SCN"), not in a clean ventral core.
+- Taylor et al. 2017 (PMC5483321) used P15 mice with k-means + VIP-defined regions; Abel used P7. They are probably
+  NOT the same recordings.
+
+**Decisions (user, 2026-12-02):**
+1. Concentrate on SCN1–3.
+2. Fig. 4B is drawn in Abel's display frame, dorsal up, with axis labels "ventral → dorsal" and
+   "lateral ← midline → lateral". The manuscript caption is updated.

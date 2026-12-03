@@ -6,7 +6,8 @@ Figure "fits" (scn_fits_<model>): what we extract from the data and that it expl
   A  example cell of SCN1: provided trace, epoch-wise baseline and peaks; slice coherence R(t) with the measurement
      ceiling c(t)  (scn_processing_slides, scn_targets)
   B  core/shell geometry: SCN1 cell map (TTX frequency) with the core/shell boundary of each lobe (level set of the
-     fitted split coordinate) and the core direction; cross-validated R² of the centred radial vs mirror-symmetric
+     fitted split coordinate) and the core direction, drawn in Abel et al.'s display frame (scn_orientation: dorsal up,
+     midline at the centre); cross-validated R² of the centred radial vs mirror-symmetric
      planar / offset-radial models, all slices  (scn_core_shell_geometry.json)
   C  core vs shell TTX-frequency distributions per slice (noise-floor fits)  (scn_coreshell4 targets, geometry json)
   D  SCN1 coherence fit (four-ensemble model): core / shell R of both lobes and the shell − core phase difference,
@@ -60,25 +61,29 @@ def save(fig, name):
     plt.close(fig)
 
 
-def core_boundary(a, d, gr, GE, n=300):
+def core_boundary(a, d, gr, GE, n=300, A=None, c0=None):
     """Draw each lobe's core/shell boundary: the level set of the fitted split coordinate (planar: a line; offset
-    radial: a circle arc) at the lobe's split quantile, restricted to the convex hull of that lobe's cells."""
+    radial: a circle arc) at the lobe's split quantile, restricted to the convex hull of that lobe's cells. With A, c0
+    the map is drawn in the display frame P = (xy − c0) @ A.T (scn_orientation.display: dorsal up)."""
+    A = np.eye(2) if A is None else A; c0 = np.zeros(2) if c0 is None else c0
     best = gr["best"]; pr = gr[best]["params"]
     xl, yl, ex, ey = GE.frame(d)
     coord_of = (lambda u, v: np.cos(pr["phi"]) * u + np.sin(pr["phi"]) * v) if best == "Pm" else \
         (lambda u, v: np.hypot(u - pr["a"], v - pr["b"]))
     coord = coord_of(xl, yl)
-    lo, hi = d["xy"].min(0), d["xy"].max(0); pad = 0.05 * (hi - lo)
+    Pd = (d["xy"] - c0) @ A.T
+    lo, hi = Pd.min(0), Pd.max(0); pad = 0.05 * (hi - lo)
     X, Y = np.meshgrid(np.linspace(lo[0] - pad[0], hi[0] + pad[0], n), np.linspace(lo[1] - pad[1], hi[1] + pad[1], n))
     P = np.column_stack([X.ravel(), Y.ravel()])
+    Praw = P @ A + c0                                                           # grid back in raw coordinates
     for L, s in ((0, -1.0), (1, 1.0)):
         m = d["lobe"] == L; v = d["xy"][m] - d["cen"][L]; rms = np.sqrt(np.mean(np.sum(v ** 2, 1)))
-        w = P - d["cen"][L]
+        w = Praw - d["cen"][L]
         C = coord_of(s * (w @ ex) / rms, (w @ ey) / rms)
         q = np.quantile(coord[m], pr["q"])
         from scipy.spatial import ConvexHull
         from matplotlib.path import Path as _P
-        hull = d["xy"][m][ConvexHull(d["xy"][m]).vertices]
+        hull = Pd[m][ConvexHull(Pd[m]).vertices]
         valid = _P(hull).contains_points(P)                                     # inside the lobe's convex hull
         a.contour(X, Y, np.ma.masked_where(~valid, C).reshape(X.shape), levels=[q], colors="k", linewidths=0.9, linestyles="solid",
                   zorder=4)
@@ -118,20 +123,23 @@ def fig_fits(model):
     a.plot(td, g["c"], color="0.5", ls=":", lw=0.9, label="ceiling c(t)")
     a.plot(td, g["R"], color="k", lw=1.0, label=f"SCN{EX} coherence R(t)")
     a.set_ylim(0, 1.02); a.set_xlabel("time (days)"); a.set_ylabel("R"); a.legend(frameon=False, fontsize=5)
-    # B (map) in row 1, col 3
+    # B (map) in row 1, col 3: Abel et al.'s display frame (scn_orientation; third ventricle at the top = dorsal up)
+    import scn_orientation as OR
     d = CF.slice_data(EX); xl, yl, ex, ey = GE.frame(d); gr = geo[str(EX)]
+    A, c0 = OR.display(EX); Pd = (d["xy"] - c0) @ A.T
     a = fig.add_subplot(r1[2])
-    sc = a.scatter(d["xy"][:, 0], d["xy"][:, 1], c=d["f"] - np.median(d["f"]), cmap="RdBu_r", vmin=-0.08, vmax=0.08,
+    sc = a.scatter(Pd[:, 0], Pd[:, 1], c=d["f"] - np.median(d["f"]), cmap="RdBu_r", vmin=-0.08, vmax=0.08,
                    s=2.5, lw=0)
-    core_boundary(a, d, gr, GE)
-    u = np.array(gr["core_dir"]); half = 0.55 * np.ptp(d["xy"], axis=0).max()
+    core_boundary(a, d, gr, GE, A=A, c0=c0)
+    u = np.array(gr["core_dir"]); half = 0.55 * np.ptp(Pd, axis=0).max()
     for L, s_ in ((0, -1.0), (1, 1.0)):
-        v = s_ * u[0] * ex + u[1] * ey
-        a.annotate("", xy=d["cen"][L] + 0.35 * half * v, xytext=d["cen"][L],
-                   arrowprops=dict(arrowstyle="->", lw=0.8, color="k"))
-    mid = 0.5 * (d["xy"].max(0) + d["xy"].min(0))
-    a.set_xlim(mid[0] - half, mid[0] + half); a.set_ylim(mid[1] + half * 0.75, mid[1] - half * 0.75)
+        v = A @ (s_ * u[0] * ex + u[1] * ey); cL = A @ (d["cen"][L] - c0)
+        a.annotate("", xy=cL + 0.35 * half * v, xytext=cL, arrowprops=dict(arrowstyle="->", lw=0.8, color="k"))
+    mid = 0.5 * (Pd.max(0) + Pd.min(0))
+    a.set_xlim(mid[0] - half, mid[0] + half); a.set_ylim(mid[1] - half * 0.75, mid[1] + half * 0.75)   # +y = dorsal
     a.set_aspect("equal"); a.set_xticks([]); a.set_yticks([])
+    a.set_xlabel(r"lateral $\leftarrow$ midline $\rightarrow$ lateral", fontsize=5.5, labelpad=1.5)
+    a.set_ylabel(r"ventral $\rightarrow$ dorsal", fontsize=5.5, labelpad=1.5)
     a.set_title(f"SCN{EX}: core/shell boundary, arrows → core", fontsize=6)
     cb = fig.colorbar(sc, ax=a, fraction=0.045, pad=0.02, ticks=[-0.08, 0, 0.08])
     cb.ax.set_yticklabels(["−.08", "0", "+.08"]); cb.set_label("TTX f − median (c/d)", fontsize=5.5)

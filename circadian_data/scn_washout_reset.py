@@ -144,6 +144,42 @@ def analyse(i):
     return r, dict(g=g, x=x, Lp=Lp, Lo=Lo)
 
 
+def cycle_amplitudes(i, n_ttx=3, n_post=6):
+    """Cycle-resolved relative single-cell amplitude: (peak − mean of the flanking troughs) / mean level over the
+    cycle, from the lightly smoothed raw trace (cancels the multiplicative luciferin jump at medium changes), relative
+    to the cell's median pre-TTX value. Median over core / shell cells for the last n_ttx TTX cycles and the first
+    n_post post-washout cycles (a lagging amplitude would make the washout reset an amplitude effect; it is not one)."""
+    from scipy.ndimage import gaussian_filter1d
+    import scn_coreshell4 as C4
+    g, x, pk = epoch_peaks(i); ttx, wash = int(g["ttx"]), int(g["wash"])
+    xs = gaussian_filter1d(x, 2.0, axis=0)
+    tg = C4.load_targets(i); ens = np.full(x.shape[1], -1); ens[tg["idx"]] = tg["ens"]
+
+    def amps(c, peaks, lo, hi):
+        out = []
+        for p in peaks:
+            p = int(round(p))
+            if p - 12 < lo or p + 12 >= hi:
+                out.append(np.nan); continue
+            tl = xs[max(lo, p - 18):p, c].min(); tr = xs[p:min(hi, p + 18), c].min()
+            out.append((xs[p, c] - 0.5 * (tl + tr)) / xs[max(lo, p - 12):min(hi, p + 12), c].mean())
+        return np.array(out)
+    pre = np.full(x.shape[1], np.nan); A_t = np.full((x.shape[1], n_ttx), np.nan); A_p = np.full((x.shape[1], n_post), np.nan)
+    for c in range(x.shape[1]):
+        p0 = pk[0][c][(pk[0][c] > 24) & (pk[0][c] < ttx - 12)]
+        if p0.size:
+            pre[c] = np.nanmedian(amps(c, p0, 0, ttx))
+        p1 = pk[1][c][pk[1][c] < wash]
+        if p1.size >= n_ttx:
+            A_t[c] = amps(c, p1[-n_ttx:], ttx, wash)
+        p2 = pk[2][c][pk[2][c] > wash + SKIP][:n_post]
+        a2 = amps(c, p2, wash, x.shape[0]); A_p[c, :a2.size] = a2
+    out = {}
+    for nm, sel in (("core", np.isin(ens, (0, 2))), ("shell", np.isin(ens, (1, 3)))):
+        out[nm] = dict(ttx=np.nanmedian(A_t[sel] / pre[sel, None], 0), post=np.nanmedian(A_p[sel] / pre[sel, None], 0))
+    return out
+
+
 def main(slices):
     summ = {}
     fe, ae = plt.subplots(len(slices), 2, figsize=(11, 2.2 * len(slices)), squeeze=False)
