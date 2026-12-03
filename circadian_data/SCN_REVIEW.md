@@ -1616,3 +1616,58 @@ What remains:
 - Use the measured widths outside TTX (wrwt).
 - For the paper, call the TTX factors an effective TTX dephasing. For SCN1 the physically more direct description is
   a lobe-specific block, which can be tested as model wrl = wrn + λ (12 parameters) against wrw/wrwt.
+
+## 41. wrwt vs wrl: TTX-only dephasing factors win (2026-12-02, server; `--models wrwt,wrl`, SCN1–3)
+
+**Loss (×10⁻³):**
+
+| | SCN1 | SCN2 | SCN3 | Total |
+|---|---|---|---|---|
+| wrn (11) | 3.85 | 4.78 | 3.27 | 11.90 |
+| wrl (12) | 2.71 | 3.83 | 3.11 | 9.65 |
+| **wrwt (15)** | **2.05** | **3.53** | **2.79** | **8.37** |
+| wrw (15) | 1.89 | 3.54 | 2.77 | 8.20 |
+
+**1. wrwt ≈ wrw: the coupled epochs do not need the factors.**
+- Restricting the factors to TTX costs 2 % in total (SCN1 +8.5 %, SCN2 −0.4 %, SCN3 +0.9 %).
+- The factors stay where they were:
+
+  | | cA | sA | cB | sB |
+  |---|---|---|---|---|
+  | SCN1 | 3.0 | 2.44 | 1.37 | 0.89 |
+  | SCN2 | 1.02 | 1.04 | 2.28 | 3.0 |
+  | SCN3 | 1.11 | 0.62 | 0.77 | 1.07 |
+
+- The TTX ensemble patterns match wrw. Last 2 TTX days, data / wrwt:
+  - SCN1 shell A .16/.21, shell B .56/.60;
+  - SCN2 shell A .40/.41;
+  - SCN3 shell A .40/.36.
+- **The post-washout couplings return to the wr/wrn values:**
+  - SCN1: K_cc 0.24 (wrn 0.19, wrw 0.45); K_ss 0.095 (wrn 0.084, wrw 0.21).
+  - SCN2: K_cc 0.225 (wrn 0.23, wrw 0.39); K_ss 0.048.
+  - SCN3: K_cc 0.54 [0.43, 5.3]; K_ss 0.22.
+  - K_cs = 0.020 / 0.018 / 0.014, unchanged.
+
+  So the inflated within-ensemble couplings of wrw were an artefact of applying the TTX factors to the coupled
+  epochs.
+- SCN1 keeps residual core coupling under TTX: f_ttx K_cc = 0.028 rad/h.
+
+**2. wrl (lobe-specific block) is not enough.**
+- It recovers part of SCN1 (−30 % vs wrn; λ = 2.6, lobe B less blocked) but is worse than wrwt everywhere
+  (+32 % / +9 % / +11 %).
+- It misses the shells: SCN1 shell A .30 vs data .16; SCN3 shell A .26 vs .40. It cannot produce SCN3's crossing.
+- λ runs to the bounds in SCN2 (0.01) and SCN3 (100).
+- It needs residual core coupling of 0.040 rad/h (SCN1 lobe B) and 0.059 rad/h (SCN2 lobe A). That is above the
+  single-cell bound of 0.02–0.03 rad/h, although that bound may be low by up to 4–10× (§34 calibration).
+- **The lobe asymmetries are not a lobe-wide block effect alone. They need ensemble-specific TTX dephasing.**
+
+**Decision proposal:** wrwt becomes the SCN model.
+- Measured distributions and the fitted couplings govern the coupled epochs. Downstream (post-washout couplings, SNIC
+  distance, entrainment, jet lag) therefore uses the measured widths.
+- The TTX epoch has one effective dephasing rate per ensemble. Its origin is not resolved (§38–40): not static widths,
+  diffusion or slow wandering for the large factors; SCN1 lobe B is partly held by residual coupling.
+
+**Next:**
+1. Rerun the downstream analyses with the wrwt couplings for SCN1–3.
+2. Compare with the data-based κ/Δω (§34).
+3. Regenerate Fig. 4 (SCN1–3, wrwt).
