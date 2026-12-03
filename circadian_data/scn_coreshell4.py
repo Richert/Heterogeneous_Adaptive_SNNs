@@ -33,6 +33,10 @@ Models: "base" (9 parameters: K_cc, K_cs, K_ss, ε, α, f_ttx, u_rec, f_wash, f_
         extra width under OA, or a low finite-N draw). 15 parameters. wrn/wrw starts are seeded from the wr fit.
         "wrwt" (SCN_REVIEW §40) = wrw with the factors active ONLY under TTX (measured widths before TTX and after
         washout; §39: s_e > 1 are a TTX-specific dephasing, not intrinsic widths). Seeded from the wrw fit.
+        "wrl" (SCN_REVIEW §40) = wrn + λ: LOBE-SPECIFIC TTX block f_ttx,A/B = f_ttx λ^{∓1/2} (as trl, on the wr
+        time course: each lobe relaxes from its own block level to f_post after washout); measured widths
+        throughout, 12 parameters. §40: in SCN1, lobe B stays more coherent than its own frequencies predict.
+        Seeded from wrn (λ = 1).
 --v3: targets whose per-cell phases never cross a treatment change (scn_targets.build_v3; the default targets
 interpolate from the last TTX peak to the first post-washout peak, which fakes a coherence rise before washout) with a
 phase-coverage mask around washout; cached as scn<i>_target4_v3.npz, fits saved with tag _v3.
@@ -109,12 +113,14 @@ WR = ("K_cc", "K_cs", "K_ss", "eps", "alpha", "f_ttx", "f_post", "K_w", "tau_w",
 WS = ("s_cA", "s_sA", "s_cB", "s_sB")
 MODELS = dict(base=BASE, tr=BASE + ("g_tr", "tau_tr"), trl=BASE + ("g_tr", "tau_tr", "lam"), px=PX,
               pxtr=PX + ("g_tr", "tau_tr"), wr=WR, wrr=BASE + ("g_tr", "tau_tr", "K_w", "tau_w"),
-              wrn=WR + ("fix:fn=1",), wrw=WR + WS + ("fix:fn=1",), wrwt=WR + WS + ("fix:fn=1", "fix:wttx=1"))
+              wrn=WR + ("fix:fn=1",), wrw=WR + WS + ("fix:fn=1",), wrwt=WR + WS + ("fix:fn=1", "fix:wttx=1"),
+              wrl=WR + ("lam", "fix:fn=1"))
 # wrwt (2026-12-02, SCN_REVIEW §39–40): the factors act ONLY during TTX (t_ttx ≤ t < t_wash); before TTX and after
 # washout the ensembles keep their measured widths. §39: s_e > 1 are not static intrinsic widths but a TTX-specific
 # dephasing, so the coupled epochs (and the couplings used downstream) should see the measured widths.
 # Seeds: half of the starts are perturbations of the first model's fit; later models contribute only the factors WS.
-SEED_FROM = dict(wrn=("wr",), wrw=("wr",), wrwt=("wrw",))   # wrwt: the wrw optimum is the better seed (smoke test)
+SEED_FROM = dict(wrn=("wr",), wrw=("wr",), wrwt=("wrw",),   # wrwt: the wrw optimum is the better seed (smoke test)
+                 wrl=("wrn",))
 for _b in BETA_GRID:
     MODELS[f"pxtr_b{_b:g}"] = tuple(k for k in PX if k != "beta") + ("g_tr", "tau_tr", f"fix:beta={_b:g}")
 START = dict(K_cc=0.3, K_cs=0.15, K_ss=0.05, eps=0.05, alpha=0.0, f_ttx=0.05, u_rec=0.8, f_wash=1.5, f_post=0.8,
@@ -462,7 +468,7 @@ def figure(slices, models):
     fig, ax = plt.subplots(4, len(slices), figsize=(PNAS_DOUBLE, 6.4), sharex="col", squeeze=False,
                            gridspec_kw=dict(hspace=0.15, wspace=0.3, left=0.07, right=0.99, top=0.95, bottom=0.07))
     col = dict(core="#08519c", shell="#e6550d")
-    ls = dict(base="-", tr="--", trl="-", px=":", pxtr="-.", wr="-", wrr=":", wrn="--", wrw="-", wrwt="--")
+    ls = dict(base="-", tr="--", trl="-", px=":", pxtr="-.", wr="-", wrr=":", wrn="--", wrw="-", wrwt="--", wrl=":")
     for k, i in enumerate(slices):
         g, tg, model, prep, z0, ti = context(i)
         td = np.arange(int(g["T"])) / 24

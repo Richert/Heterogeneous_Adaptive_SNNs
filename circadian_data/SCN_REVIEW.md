@@ -1555,3 +1555,64 @@ extra width only approximately: slow wandering dephases ∝ t² at first, then �
 **Direct test of slow wandering:** residuals of each cell's TTX phase from its linear fit. Static frequencies plus
 timing noise give unstructured residuals; slow wandering gives residuals autocorrelated over days that grow with the
 window. Compare per lobe, including their contribution to the coherence decay.
+
+## 40. TTX-only factors (model wrwt) and slow frequency wandering (2026-12-02; `scn_coreshell4.py --models wrwt`, `scn_wandering_check.py`)
+
+**wrwt** = wrw with the factors active only for t_ttx ≤ t < t_wash. It is seeded from the wrw fit; smoke test: the
+factors are inactive outside TTX (pre-TTX |ΔZ| = 0). It is a server run; results are pending.
+
+**Slow wandering test** (`dephasing_check/wandering_check.json`):
+- Per cell, peak times in [t_ttx + 24 h, t_wash) (≥ 4 peaks) are fitted by a line and by a quadratic in the cycle
+  index.
+- Statistics per group: curvature share q of the linear residual sum of squares, mean curvature c̄ (a common drift,
+  which does not dephase), and across-cell curvature SD sd_c (heterogeneous bending, which dephases).
+- Null: 20 microscopic realisations with STATIC frequencies (wrn) and iid timing noise σ_q, estimated from the
+  quadratic-fit residuals (0.9–2.3 h).
+- The interval-moment σ_m of §38 is 2–15× too large for the observed residual scatter, so peak-timing errors are not
+  iid. It is unsuitable as a null.
+
+**Results:**
+
+| | Lobe A sd_c (null) | Lobe B sd_c (null) | q range across all groups (null) |
+|---|---|---|---|
+| SCN1 | 0.73 (0.44) | 0.74 (0.46) | |
+| SCN2 | 0.57 (0.34) | 0.69 (0.56) | |
+| SCN3 | 0.96 (0.48) | 0.80 (0.50) | |
+| All | | | 0.31–0.67 (0.30–0.50) |
+
+- **Every cell's period wanders.** Curvature exceeds the static-frequency null in almost every group of every slice
+  (80–100th percentile; sd_c 1.2–2× the null).
+- **It is NOT lobe-specific.** The excess lobes (SCN1 A, SCN2 B) are no more curved than the others.
+- **It barely dephases within the window.** The excess curvature variance implies end-of-window timing deviations of
+  about 1 h, i.e. a coherence factor of 0.97–1.00. wrw's large factors need about 0.5 (SCN1 shell A: data 0.16 vs
+  0.34 with s = 1).
+- **Common drifts:**
+
+  | | Lobe A c̄ (h/cycle²) | Lobe B c̄ (h/cycle²) |
+  |---|---|---|
+  | SCN1 | +0.20 (periods lengthening) | +0.10 |
+  | SCN2 | +0.12 | −0.12 |
+
+  These shift the lobes against each other but do not dephase within a lobe.
+
+**Synthesis of §38–40.** The large factors (SCN1 lobe A, SCN2 shell B) are not static widths (§39), not cycle-to-cycle
+diffusion (§38) and not slow wandering (this section).
+
+What remains:
+1. **SCN1 is a lobe-B effect.** Lobe B stays MORE coherent than its own measured frequencies predict:
+   - §31: shell B data 0.61 vs linear drift of its cells 0.46;
+   - §32: core B at the 99th percentile of the finite-N band.
+
+   Lobe A decays about as its measured frequencies and onset arrangement predict (shell A: linear drift 0.24 vs data
+   0.14; finite N, n = 48). wrw expresses this as residual coupling under TTX (f_ttx K_cc = 0.028 rad/h, acting on
+   both lobes) plus large lobe-A factors that let lobe A escape it. That is the trl picture of §33 (lobe B less
+   blocked) in another parametrisation.
+2. **SCN2 lobe B** has a genuinely larger stable frequency spread (§38: cross-half SD 0.044 vs ≈ 0 c/d) and much
+   larger peak-timing noise (σ_m 5.9 vs 3.6 h). Shell B (21 cells) sits below the finite-N floor and alone shows
+   interval diffusion.
+3. **SCN3's moderate factors are consistent with frequency widths** (§39).
+
+**Consequences:**
+- Use the measured widths outside TTX (wrwt).
+- For the paper, call the TTX factors an effective TTX dephasing. For SCN1 the physically more direct description is
+  a lobe-specific block, which can be tested as model wrl = wrn + λ (12 parameters) against wrw/wrwt.
