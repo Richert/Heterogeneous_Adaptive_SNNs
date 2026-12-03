@@ -24,6 +24,13 @@ Models: "base" (9 parameters: K_cc, K_cs, K_ss, ε, α, f_ttx, u_rec, f_wash, f_
         "wr" (2026-12-01, SCN_REVIEW §34) = washout reset: no recovery ramp, no rebound (ρ: 1 | f_ttx | → f_post), a
         transient SLICE-WIDE coupling K_w e^{−(t − t_wash)/τ_w} on the slice mean field (reaches cores and shells),
         and the onset transient (11 parameters, as tr); "wrr" = tr + K_w, τ_w (13).
+        "wrn" (2026-12-02, SCN_REVIEW §37) = wr fitted to the FINITE-N observable c_e √(|Z_e|² + (1 − |Z_e|²)/n_e)
+        (expected coherence of n_e cells drawn from an ensemble with mean field Z_e; the shells have 21–48 cells);
+        "wrw" = wrn + one DEPHASING FACTOR s_e per ensemble (s_cA, s_sA, s_cB, s_sB ∈ [0.05, 3]) scaling the widths
+        of that ensemble's mixture components, Δ_m → s_e Δ_m (centres and weights stay fixed by the period sample).
+        Under TTX the ensembles are uncoupled, so s_e Δ_e is the decay rate of R_e: s_e < 1 = narrower than the
+        error-inflated measured spread; s_e > 1 = dephasing beyond the measured spread (phase noise, which acts as
+        extra width under OA, or a low finite-N draw). 15 parameters. wrn/wrw starts are seeded from the wr fit.
 --v3: targets whose per-cell phases never cross a treatment change (scn_targets.build_v3; the default targets
 interpolate from the last TTX peak to the first post-washout peak, which fakes a coherence rise before washout) with a
 phase-coverage mask around washout; cached as scn<i>_target4_v3.npz, fits saved with tag _v3.
@@ -80,7 +87,8 @@ PAR = dict(K_cc=(1e-3, 5.0, "log"), K_cs=(1e-3, 5.0, "log"), K_ss=(1e-4, 5.0, "l
            alpha=(-0.6, 0.6, "lin"), f_ttx=(1e-4, 1.0, "log"), u_rec=(0.0, 1.0, "lin"), f_wash=(0.02, 5.0, "log"),
            f_post=(0.02, 10.0, "log"), g_tr=(1e-5, 0.3, "log"), tau_tr=(1.0, 72.0, "log"),
            beta=(0.3, 10.0, "log"), P0=(0.0, 0.5, "lin"), lag=(0.0, 48.0, "lin"), lam=(1e-2, 1e2, "log"),
-           K_w=(1e-3, 20.0, "log"), tau_w=(1.0, 96.0, "log"))
+           K_w=(1e-3, 20.0, "log"), tau_w=(1.0, 96.0, "log"),
+           s_cA=(0.05, 3.0, "log"), s_sA=(0.05, 3.0, "log"), s_cB=(0.05, 3.0, "log"), s_sB=(0.05, 3.0, "log"))
 BASE = ("K_cc", "K_cs", "K_ss", "eps", "alpha", "f_ttx", "u_rec", "f_wash", "f_post")
 # PROXY-DRIVEN coupling (2026-11-30): ρ(t) = max((P(t + lag) − P0) / (1 − P0), RHO_MIN)^β, P = the slice's median
 # noise-corrected relative single-cell envelope (scn_coupling_proxy; 1 before TTX). Replaces f_ttx, u_rec, f_wash, f_post.
@@ -94,12 +102,18 @@ RHO_MIN = 1e-4
 # the slice mean field. wr: no recovery ramp and no rebound (ρ = 1 | f_ttx | → f_post with TAU_POST), + K_w, τ_w and
 # the onset transient (11 parameters, as tr); wrr: tr's ramp/rebound course + K_w, τ_w (13).
 WR = ("K_cc", "K_cs", "K_ss", "eps", "alpha", "f_ttx", "f_post", "K_w", "tau_w", "g_tr", "tau_tr")
+# PER-ENSEMBLE DEPHASING (2026-12-02, SCN_REVIEW §37): "fix:fn=1" switches the loss to the finite-N observable;
+# s_e scales the component widths of ensemble e (order of ENS: core A, shell A, core B, shell B)
+WS = ("s_cA", "s_sA", "s_cB", "s_sB")
 MODELS = dict(base=BASE, tr=BASE + ("g_tr", "tau_tr"), trl=BASE + ("g_tr", "tau_tr", "lam"), px=PX,
-              pxtr=PX + ("g_tr", "tau_tr"), wr=WR, wrr=BASE + ("g_tr", "tau_tr", "K_w", "tau_w"))
+              pxtr=PX + ("g_tr", "tau_tr"), wr=WR, wrr=BASE + ("g_tr", "tau_tr", "K_w", "tau_w"),
+              wrn=WR + ("fix:fn=1",), wrw=WR + WS + ("fix:fn=1",))
+SEED_FROM = dict(wrn="wr", wrw="wr")      # half of the starts are perturbations of this model's fit (same TAG)
 for _b in BETA_GRID:
     MODELS[f"pxtr_b{_b:g}"] = tuple(k for k in PX if k != "beta") + ("g_tr", "tau_tr", f"fix:beta={_b:g}")
 START = dict(K_cc=0.3, K_cs=0.15, K_ss=0.05, eps=0.05, alpha=0.0, f_ttx=0.05, u_rec=0.8, f_wash=1.5, f_post=0.8,
-             g_tr=0.01, tau_tr=12.0, beta=2.5, P0=0.1, lag=6.0, lam=1.0, K_w=0.5, tau_w=12.0)
+             g_tr=0.01, tau_tr=12.0, beta=2.5, P0=0.1, lag=6.0, lam=1.0, K_w=0.5, tau_w=12.0,
+             s_cA=1.0, s_sA=1.0, s_cB=1.0, s_sB=1.0)
 _PROXY = {}
 
 
@@ -294,7 +308,7 @@ def simulate(p, i):
                                                                        p.get("tau_tr", 1.0)), 0.0)
     kw = np.where(tgr >= float(g["wash"]), p.get("K_w", 0.0) * np.exp(-np.clip(tgr - float(g["wash"]), 0, None) /
                                                                        p.get("tau_w", 1.0)), 0.0) * np.exp(-1j * p["alpha"])
-    lin = 1j * Om - De
+    lin = 1j * Om - De * np.array([p.get(k, 1.0) for k in WS])[ce]             # wrw: per-ensemble width factors
 
     def f(j, z):
         H = rg[j] * (Gm @ (W @ z)) + kw[j] * (w @ z)              # structured coupling + slice-wide washout transient
@@ -309,6 +323,20 @@ def simulate(p, i):
     return out @ W.T, out @ w                                                      # (n+1, 4), (n+1,)
 
 
+def observable(Z, c, n, fn):
+    """Fitted coherence: ceiling × |Z|, or (fn) ceiling × the rms coherence of n cells drawn from mean field Z."""
+    R = np.abs(Z)
+    return c * (np.sqrt(R ** 2 + (1 - R ** 2) / n) if fn else R)
+
+
+def observables(p, i, Ze, Z):
+    """(time, 4) ensemble and (time,) slice observables of a simulation (finite-N if p['fn'])."""
+    g, tg, model, prep, z0, ti = context(i)
+    fn = p.get("fn", 0.0) > 0
+    Re = np.stack([observable(Ze[:, e], tg["c"][e][ti], tg["n"][e], fn) for e in range(4)], axis=1)
+    return Re, observable(Z, g["c"][ti], g["PH"].shape[1], fn)
+
+
 def loss(x, keys, i, detail=False):
     g, tg, model, prep, z0, ti = context(i)
     p = from_x(x, keys)
@@ -319,8 +347,9 @@ def loss(x, keys, i, detail=False):
     # hours while the slice R exists; v2 interpolated those gaps, so this is a no-op for v2)
     msk = (g["mask"][ti] > 0) & np.all([np.isfinite(tg["R"][e][ti] * tg["c"][e][ti]) for e in range(4)], axis=0)
     n = msk.sum()
-    err = [(tg["c"][e][ti] * np.abs(Ze[:, e]) - tg["R"][e][ti]) ** 2 for e in range(4)]
-    err.append((g["c"][ti] * np.abs(Z) - g["R"][ti]) ** 2)
+    Re, Rg = observables(p, i, Ze, Z)
+    err = [(Re[:, e] - tg["R"][e][ti]) ** 2 for e in range(4)]
+    err.append((Rg - g["R"][ti]) ** 2)
     ne = tg["n"].astype(float)
     eR = np.where(msk, 0.5 * (np.tensordot(ne / ne.sum(), np.array(err[:4]), axes=1) + err[4]), 0.0)
     ph = []
@@ -338,7 +367,7 @@ def loss(x, keys, i, detail=False):
         return (1e3, None) if detail else 1e3
     if detail:
         rm = lambda a: float(np.sqrt(np.mean(a[msk])))
-        return L, dict(params=p, Ze=Ze, Z=Z, ti=ti, rmse_e=[rm(a) for a in err[:4]], rmse_g=rm(err[4]),
+        return L, dict(params=p, Ze=Ze, Z=Z, Re=Re, Rg=Rg, ti=ti, rmse_e=[rm(a) for a in err[:4]], rmse_g=rm(err[4]),
                        phase_term=float(0.5 * (ph[0] + ph[1])[msk].mean()))
     return L
 
@@ -367,6 +396,12 @@ def fit(slices, models, n_starts, procs):
         x_start = to_x(START, keys); jobs = []
         for i in slices:
             X0 = [x_start] + [x_start + rng.normal(0, 1.2, nf) for _ in range(n_starts - 1)]
+            sp = os.path.join(OUT, f"scn{i}_{SEED_FROM.get(name, '')}{TAG}_fit.npy")
+            if name in SEED_FROM and os.path.exists(sp):         # half the starts around the seed model's optimum
+                x_seed = to_x({**START, **np.load(sp, allow_pickle=True).item()["params"]}, keys)
+                n_s = n_starts // 2
+                X0 = [x_seed] + [x_seed + rng.normal(0, 0.5, nf) for _ in range(n_s - 1)] + X0[:n_starts - n_s]
+                print(f"[fit {name}] SCN{i}: {n_s} starts seeded from {os.path.basename(sp)}", flush=True)
             jobs += [(i, keys, x0, mi, 1e-4, 1e-7) for x0 in X0]
         with Pool(procs) as pool:
             R = pool.map(_job, jobs, chunksize=1)
@@ -410,7 +445,8 @@ def figure(slices, models):
     set_prl_style("pnas")
     fig, ax = plt.subplots(4, len(slices), figsize=(PNAS_DOUBLE, 6.4), sharex="col", squeeze=False,
                            gridspec_kw=dict(hspace=0.15, wspace=0.3, left=0.07, right=0.99, top=0.95, bottom=0.07))
-    col = dict(core="#08519c", shell="#e6550d"); ls = dict(base="-", tr="--", trl="-", px=":", pxtr="-.", wr="-", wrr=":")
+    col = dict(core="#08519c", shell="#e6550d")
+    ls = dict(base="-", tr="--", trl="-", px=":", pxtr="-.", wr="-", wrr=":", wrn="--", wrw="-")
     for k, i in enumerate(slices):
         g, tg, model, prep, z0, ti = context(i)
         td = np.arange(int(g["T"])) / 24
@@ -427,12 +463,13 @@ def figure(slices, models):
             if not os.path.exists(fp):
                 continue
             r = np.load(fp, allow_pickle=True).item(); tt = r["ti"] / 24
+            Re, Rg = observables(r["params"], i, r["Ze"], r["Z"])                 # the fitted observable (finite-N if fn)
             for L in (0, 1):
                 for e, nm in ((2 * L, "core"), (2 * L + 1, "shell")):
-                    ax[L, k].plot(tt, tg["c"][e][r["ti"]] * np.abs(r["Ze"][:, e]), color=col[nm], lw=1.2, ls=ls.get(name, "-"))
+                    ax[L, k].plot(tt, Re[:, e], color=col[nm], lw=1.2, ls=ls.get(name, "-"))
                 ax[3, k].plot(tt, np.angle(r["Ze"][:, 2 * L + 1] * np.conj(r["Ze"][:, 2 * L])) * CPD,
                               color=("#1b7837", "#762a83")[L], lw=1.2, ls=ls.get(name, "-"))
-            ax[2, k].plot(tt, g["c"][r["ti"]] * np.abs(r["Z"]), color="#c0392b", lw=1.2, ls=ls.get(name, "-"), label=name)
+            ax[2, k].plot(tt, Rg, color="#c0392b", lw=1.2, ls=ls.get(name, "-"), label=name)
         ax[0, k].set_title(f"SCN{i}", fontweight="bold")
         for r_ in range(3):
             ax[r_, k].set_ylim(0, 1.02)
