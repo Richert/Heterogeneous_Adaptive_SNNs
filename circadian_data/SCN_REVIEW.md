@@ -1363,3 +1363,73 @@ oriented at the top of each network", i.e. dorsal up.
 1. Concentrate on SCN1–3.
 2. Fig. 4B is drawn in Abel's display frame, dorsal up, with axis labels "ventral → dorsal" and
    "lateral ← midline → lateral". The manuscript caption is updated.
+
+## 37. Per-ensemble dephasing factors: models wrn and wrw (2026-12-02, server; `scn_coreshell4.py --v3 --models wrn,wrw`, SCN1–3)
+
+**Models:**
+- `wrn` = wr fitted to the finite-N observable c_e √(|Z_e|² + (1 − |Z_e|²)/n_e).
+- `wrw` = wrn + one factor s_e ∈ [0.05, 3] per ensemble on that ensemble's component widths. Under TTX the ensembles
+  are uncoupled, so s_e Δ_e sets each ensemble's decay rate.
+- 32 starts per slice, half of them seeded from the wr fit.
+
+**Loss (×10⁻³):**
+
+| | SCN1 | SCN2 | SCN3 | Total |
+|---|---|---|---|---|
+| wr (11) | 3.93 | 4.60 | 3.37 | 11.89 |
+| wrn (11) | 3.85 | 4.78 | 3.27 | 11.90 |
+| **wrw (15)** | **1.89** | **3.54** | **2.77** | **8.20 (−31 %)** |
+
+**Ensemble RMSE, wrn → wrw (cA / sA / cB / sB):**
+- SCN1: 0.048/0.100/0.082/0.130 → 0.034/0.051/0.045/0.047
+- SCN2: 0.047/0.054/0.044/0.127 → 0.024/0.039/0.024/0.074
+- SCN3: 0.046/0.068/0.047/0.078 → 0.040/0.045/0.035/0.076
+
+The slice RMSE and the phase term are unchanged.
+
+**Fitted factors (cA / sA / cB / sB):**
+
+| | s_e | Pattern |
+|---|---|---|
+| SCN1 | **3.0 (bound)** / **2.49** / 1.41 / 1.00 | whole lobe A dephases faster |
+| SCN2 | 1.10 / 1.26 / **1.90** / **3.0 (bound)** | whole lobe B dephases faster |
+| SCN3 | 1.11 / **0.64** / **0.77** / 1.01 | crossed: shell A and core B narrower |
+
+**TTX coherence is now captured per ensemble.** Mean R over the last 2 TTX days, data / wr / wrw:
+
+| | core A | shell A | core B | shell B |
+|---|---|---|---|---|
+| SCN1 | .35/.37/.31 | .16/.34/.22 | .44/.39/.47 | .56/.41/.60 |
+| SCN2 | .38/.28/.36 | .40/.29/.37 | .04/.13/.09 | .04/.27/.19 |
+| SCN3 | .12/.12/.13 | .40/.22/.36 | .29/.24/.31 | .18/.19/.22 |
+
+- The lobe-specific core/shell orderings are reproduced in all three slices, including SCN3's crossing.
+- The remaining miss is SCN2 shell B. Its 21 cells sit below the finite-N floor (data 0.04–0.07 vs about 0.19 · c).
+
+**Readings:**
+1. **s_e > 1 is the rule, not the exception.**
+   - Six of twelve factors exceed 1, and two sit at the bound. Only SCN3 shell A (0.64) and core B (0.77) fall below
+     1, inside the deconvolution range [1 − h/Δ, 1].
+   - So the TTX dephasing is mostly FASTER than even the error-inflated measured frequency spread allows. The factor
+     is an effective dephasing rate, not a frequency width. Under OA, Cauchy phase noise adds to the width, so the
+     dynamics are equivalent.
+   - The excess is lobe-wide (SCN1 lobe A, SCN2 lobe B). It matches the less-blocked lobes of trl (§33), but explains
+     the asymmetry as extra dephasing in one lobe rather than residual coupling in the other. It also covers SCN3's
+     crossed pattern, which trl could not.
+2. **SCN1 still uses residual TTX coupling.** f_ttx = 0.038 with K_cc = 0.75 gives 0.028 rad/h. That is at the upper
+   end of the single-cell bound (≤ 0.02–0.03, §34). It holds lobe B together while lobe A's large factors overcome it.
+   SCN2/3: f_ttx = 1e-4.
+3. **The onset transient drops out in SCN2** (g_tr → 1e-5) and halves in SCN1 (0.018 → 0.011).
+4. **Couplings:**
+   - K_cs is robust again: 0.021 / 0.018 / 0.014 rad/h post-washout.
+   - Within-ensemble couplings scale with the factors. Post-washout K_cc is 0.19 → 0.45 (SCN1) and 0.23 → 0.39
+     (SCN2); K_ss is 0.084 → 0.21 and 0.046 → 0.118.
+   - SCN3 K_cc is now 0.49, but the near-optimum range is still [0.42, 5.3].
+5. **The post-washout shell lead is unchanged** (wrw ≈ wr within 0.3 h at +24–96 h). The washout story of §34–35
+   stands.
+
+**Open:**
+1. What is the excess dephasing in SCN1 lobe A and SCN2 lobe B? Phase diffusion, per-cell frequency drift during TTX,
+   or measurement noise beyond the ceiling? Test per ensemble from the TTX peak intervals (§13 T1 method) and from
+   first- vs second-half TTX frequencies.
+2. The downstream analyses need the effective widths (s_e Δ_m) and the new couplings.
