@@ -9,8 +9,9 @@ lobe L: T_L = 2π T_MEAS / |Δψ_L(end) − Δψ_L(start)| (the fold can belong 
 lobe that beats. Saddle-node on an invariant circle: T ∝ d^(−1/2) (log–log slope −0.5); a
 saddle-node off the circle / homoclinic would give a different (logarithmic) scaling.
 
-    PATH="$HOME/conda/envs/pycobi/bin:$PATH" python scn_coreshell4_snic.py [--cases 1:tr,1:base,2:tr,3:tr,3:base]
-Output: data_paths.MPMF/circadian_data/coreshell4/pycobi/snic_scaling.{json,png,pdf}
+    PATH="$HOME/conda/envs/pycobi/bin:$PATH" python scn_coreshell4_snic.py [--cases 1:tr,1:base,2:tr,3:tr,3:base] [--v3]
+(--v3 for v3-target fits such as wrwt; the fold is the lowest LP for base, the first LP from the top otherwise)
+Output: data_paths.MPMF/circadian_data/coreshell4/pycobi/snic_scaling[_<models>].{json,png,pdf} (suffix unless tr/base)
 """
 import os, sys, json, time
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
@@ -73,9 +74,11 @@ def main(cases):
     d = np.array(D_GRID); ax.loglog(d, 300 * (d / d[-1]) ** -0.5, "k--", lw=0.7, label="∝ d$^{-1/2}$")
     ax.set_xlabel("distance below the fold d = 1 − x/x$_f$"); ax.set_ylabel("shell–core beat period (h)")
     ax.legend(frameon=False, fontsize=5.5); fig.tight_layout()
+    models = sorted({c.split(":")[1] for c in cases})          # non-default model sets get their own files
+    name = "snic_scaling" + ("" if set(models) <= {"tr", "base"} else "_" + "-".join(models))
     for ext in ("png", "pdf"):
-        fig.savefig(os.path.join(P.OUT, f"snic_scaling.{ext}"), dpi=250)
-    json.dump(res, open(os.path.join(P.OUT, "snic_scaling.json"), "w"), indent=1)
+        fig.savefig(os.path.join(P.OUT, f"{name}.{ext}"), dpi=250)
+    json.dump(res, open(os.path.join(P.OUT, f"{name}.json"), "w"), indent=1)
     print(f"[done] {time.time() - t_:.0f} s")
 
 

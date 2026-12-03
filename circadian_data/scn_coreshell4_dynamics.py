@@ -26,6 +26,7 @@ SCN1–3, with their own mixtures and α.
 
     PATH="$HOME/conda/envs/pycobi/bin:$PATH" python scn_coreshell4_dynamics.py ref sweep entrain jetlag figure
         [--slices 1,2,3,4,5] [--model tr] [--procs 8]
+    --v3: use the fits on the v3 targets (scn_coreshell4 TAG _v3), e.g. --v3 --model wrwt --slices 1,2,3
 Output: data_paths.MPMF/circadian_data/coreshell4/dynamics_<model>/
 """
 import os, sys, json, time

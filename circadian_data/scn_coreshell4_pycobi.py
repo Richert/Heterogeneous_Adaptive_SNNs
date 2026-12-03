@@ -16,7 +16,8 @@ K = X_TOP · x_post · κ_c, equilibrium continuation DOWNWARD in K to X_BOT · 
 analytical Jacobian), limit cycles from every HB (R_shell min / max). Compared with the brute-force sweep.
 
     PATH="$HOME/conda/envs/pycobi/bin:$PATH" python scn_coreshell4_pycobi.py run [--cases 1:tr,2:tr,3:tr,1:base,...]
-    ... figure
+    ... figure [--models tr,base]
+    --v3: fits on the v3 targets (scn_coreshell4 TAG _v3, e.g. --cases 1:wrwt,2:wrwt,3:wrwt), passed to each case
 Output: data_paths.MPMF/circadian_data/coreshell4/pycobi/scn<i>_<model>.npy, scn_coreshell4_pycobi.{png,pdf}
 """
 import os, sys
@@ -165,8 +166,9 @@ def run_all(cases):
     for c in cases:
         i, model = c.split(":")
         logf = os.path.join(wd, f"case_{i}{model}.log"); fh = open(logf, "w")
-        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "one", i, model], stdout=fh,
-                             stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "one", i, model]
+                             + (["--v3"] if "--v3" in sys.argv else []),          # target/fit version → scn_coreshell4
+                             stdout=fh, stderr=subprocess.STDOUT, text=True, start_new_session=True)
         f9, t0, why = os.path.join(wd, "fort.9"), time.time(), ""
         while p.poll() is None:
             time.sleep(2)
@@ -184,15 +186,15 @@ def run_all(cases):
         print("\n".join(lines) if lines else f"[auto] SCN{i} {model}: FAILED {why}\n{out[-1500:]}", flush=True)
 
 
-def figure():
+def figure(models=("tr", "base")):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from prl_style import set_prl_style, PNAS_DOUBLE
     set_prl_style("pnas")
-    fig, ax = plt.subplots(2, 3, figsize=(PNAS_DOUBLE, 4.2), squeeze=False,
+    fig, ax = plt.subplots(len(models), 3, figsize=(PNAS_DOUBLE, 2.1 * len(models)), squeeze=False,
                            gridspec_kw=dict(hspace=0.5, wspace=0.3, left=0.08, right=0.98, top=0.93, bottom=0.1))
-    for r_, model in enumerate(("tr", "base")):
+    for r_, model in enumerate(models):
         res_dyn = os.path.join(dp.mpmf("circadian_data", "coreshell4", f"dynamics_{model}"), "results.npy")
         dyn = np.load(res_dyn, allow_pickle=True).item() if os.path.exists(res_dyn) else {}
         for k, i in enumerate((1, 2, 3)):
@@ -215,8 +217,9 @@ def figure():
             if k == 0:
                 a.set_ylabel("R (core A, shells)")
     ax[0, 0].legend(frameon=False, fontsize=5)
+    sfx = "" if tuple(models) == ("tr", "base") else "_" + "-".join(models)
     for ext in ("png", "pdf"):
-        fig.savefig(os.path.join(OUT, f"scn_coreshell4_pycobi.{ext}"), dpi=250)
+        fig.savefig(os.path.join(OUT, f"scn_coreshell4_pycobi{sfx}.{ext}"), dpi=250)
 
 
 if __name__ == "__main__":
@@ -227,4 +230,4 @@ if __name__ == "__main__":
         if "run" in sys.argv:
             run_all(arg("--cases", ",".join(CASES)).split(","))
         if "figure" in sys.argv:
-            figure()
+            figure(tuple(arg("--models", "tr,base").split(",")))
