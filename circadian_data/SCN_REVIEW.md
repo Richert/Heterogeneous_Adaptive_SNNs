@@ -1433,3 +1433,57 @@ The slice RMSE and the phase term are unchanged.
    or measurement noise beyond the ceiling? Test per ensemble from the TTX peak intervals (§13 T1 method) and from
    first- vs second-half TTX frequencies.
 2. The downstream analyses need the effective widths (s_e Δ_m) and the new couplings.
+
+## 38. What is the excess TTX dephasing of wrw? (2026-12-02, `scn_dephasing_check.py`; `coreshell4/dephasing_check/`)
+
+**Data:** epoch-wise TTX peaks of the target cells, window [t_ttx + 24 h, t_wash), 500 cell bootstraps (90 % CIs).
+Excess needed by wrw: (s_e − 1) Δ_e = +0.046 / +0.041 c/d (SCN1 core / shell A) and +0.045 / +0.061 c/d (SCN2
+core / shell B).
+
+**(a) Phase diffusion: excluded where it matters.** Accumulating interval jitter σ_D (§13 T1 moments) is 0 almost
+everywhere. Converted to an equivalent width Δ_D = D_θ · 24/2π:
+
+| Ensemble | Δ_D (90 % upper bound) | Needed excess |
+|---|---|---|
+| SCN1 lobe A | ≤ 0.013 c/d | ≈ 0.04 c/d |
+| SCN2 core B | σ_D CI [0, 0] | 0.045 c/d |
+| SCN2 shell B | σ_D = 3.4 h, Δ_D = 0.062 [0.007, 0.14] c/d | 0.061 c/d |
+
+SCN2 shell B (21 cells) is the only ensemble where diffusion could account for the excess.
+
+**(c) Measurement noise beyond the ceiling: not consistent.** Peak-timing error σ_m:
+- SCN1: lobe A 2.4 h vs lobe B 3.3 h. The excess lobe is the LESS noisy one.
+- SCN2: lobe B 5.9 h vs lobe A 3.6 h (core B 7.4 h; P = 0.96). The excess lobe is noisier, so measurement noise can
+  contribute in SCN2.
+
+**(b) Frequency widths (the user's point).** The cross-half covariance of each cell's frequency in the two TTX halves
+is free of measurement error (the halves share no peak). It gives the stable frequency spread:
+
+| | Lobe A SD | Lobe B SD | A − B variance, P(≤ 0) |
+|---|---|---|---|
+| SCN1 | 0.027 [0.017, 0.036] c/d | 0.013 [−0.019, 0.029] c/d | P = 0.11 |
+| SCN2 | ≈ 0 c/d | **0.044 [0.020, 0.060] c/d** | P = 0.98 |
+| SCN3 | 0.031 c/d | 0.021 c/d | P = 0.26 (wrw's pattern is not lobe-wide there) |
+
+- In both slices with lobe-wide excess, **the excess lobe has the larger error-free frequency spread**: SCN2 clearly,
+  SCN1 suggestively.
+- The naive mixture widths rank the lobes the other way. The period estimates carry lobe-dependent timing error, which
+  hides the true lobe difference.
+- So the factors at least partly ARE frequency widths, as the user suspected.
+
+**Frequency pulling by an incomplete block** predicts that the spread grows from the first to the second TTX half.
+There is no sign of that in the excess lobes:
+- Raw variance change, SCN1 lobe A: −2e-4 (c/d)², CI including 0.
+- SCN2 lobe B: +1.2e-3, CI including 0. The only significant increase is in SCN2's non-excess lobe A (+1.6e-3).
+
+The test is weak: half-window frequencies over about 2.5 cycles are dominated by timing error (r(H1, H2) =
+0.05–0.55), and a growing σ_m would bias it.
+
+**Caveat on magnitude.** A Gaussian with the stable variance predicts only modest dephasing over the last 3.5 TTX
+days: R ratio 0.83 for SCN1 lobe A, against data 0.74 (core) and 0.28 (shell). So part of the excess comes from
+frequency changes that are slower than cycle-to-cycle (invisible to σ_D) but not stable across halves. SCN1 lobe A also
+slows as a whole by 0.036 c/d between halves, against 0.010 in lobe B (P = 0.97).
+
+**Proposed test of "factors = widths":** pass a microscopic simulation of the wrw fit (intrinsic widths s_e Δ, fitted
+coupling, finite N) through the same peak pipeline with the measured timing noise. Check whether it reproduces each
+lobe's measured period spread and cross-half covariance.
