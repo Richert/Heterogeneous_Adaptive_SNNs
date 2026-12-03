@@ -31,6 +31,8 @@ Models: "base" (9 parameters: K_cc, K_cs, K_ss, ε, α, f_ttx, u_rec, f_wash, f_
         Under TTX the ensembles are uncoupled, so s_e Δ_e is the decay rate of R_e: s_e < 1 = narrower than the
         error-inflated measured spread; s_e > 1 = dephasing beyond the measured spread (phase noise, which acts as
         extra width under OA, or a low finite-N draw). 15 parameters. wrn/wrw starts are seeded from the wr fit.
+        "wrwt" (SCN_REVIEW §40) = wrw with the factors active ONLY under TTX (measured widths before TTX and after
+        washout; §39: s_e > 1 are a TTX-specific dephasing, not intrinsic widths). Seeded from the wrw fit.
 --v3: targets whose per-cell phases never cross a treatment change (scn_targets.build_v3; the default targets
 interpolate from the last TTX peak to the first post-washout peak, which fakes a coherence rise before washout) with a
 phase-coverage mask around washout; cached as scn<i>_target4_v3.npz, fits saved with tag _v3.
@@ -107,8 +109,12 @@ WR = ("K_cc", "K_cs", "K_ss", "eps", "alpha", "f_ttx", "f_post", "K_w", "tau_w",
 WS = ("s_cA", "s_sA", "s_cB", "s_sB")
 MODELS = dict(base=BASE, tr=BASE + ("g_tr", "tau_tr"), trl=BASE + ("g_tr", "tau_tr", "lam"), px=PX,
               pxtr=PX + ("g_tr", "tau_tr"), wr=WR, wrr=BASE + ("g_tr", "tau_tr", "K_w", "tau_w"),
-              wrn=WR + ("fix:fn=1",), wrw=WR + WS + ("fix:fn=1",))
-SEED_FROM = dict(wrn="wr", wrw="wr")      # half of the starts are perturbations of this model's fit (same TAG)
+              wrn=WR + ("fix:fn=1",), wrw=WR + WS + ("fix:fn=1",), wrwt=WR + WS + ("fix:fn=1", "fix:wttx=1"))
+# wrwt (2026-12-02, SCN_REVIEW §39–40): the factors act ONLY during TTX (t_ttx ≤ t < t_wash); before TTX and after
+# washout the ensembles keep their measured widths. §39: s_e > 1 are not static intrinsic widths but a TTX-specific
+# dephasing, so the coupled epochs (and the couplings used downstream) should see the measured widths.
+# Seeds: half of the starts are perturbations of the first model's fit; later models contribute only the factors WS.
+SEED_FROM = dict(wrn=("wr",), wrw=("wr",), wrwt=("wrw",))   # wrwt: the wrw optimum is the better seed (smoke test)
 for _b in BETA_GRID:
     MODELS[f"pxtr_b{_b:g}"] = tuple(k for k in PX if k != "beta") + ("g_tr", "tau_tr", f"fix:beta={_b:g}")
 START = dict(K_cc=0.3, K_cs=0.15, K_ss=0.05, eps=0.05, alpha=0.0, f_ttx=0.05, u_rec=0.8, f_wash=1.5, f_post=0.8,
@@ -308,11 +314,17 @@ def simulate(p, i):
                                                                        p.get("tau_tr", 1.0)), 0.0)
     kw = np.where(tgr >= float(g["wash"]), p.get("K_w", 0.0) * np.exp(-np.clip(tgr - float(g["wash"]), 0, None) /
                                                                        p.get("tau_w", 1.0)), 0.0) * np.exp(-1j * p["alpha"])
-    lin = 1j * Om - De * np.array([p.get(k, 1.0) for k in WS])[ce]             # wrw: per-ensemble width factors
+    lin_s = 1j * Om - De * np.array([p.get(k, 1.0) for k in WS])[ce]           # wrw: per-ensemble width factors
+    if p.get("wttx", 0.0) > 0:                                                   # wrwt: factors only under TTX
+        lin_0 = 1j * Om - De
+        in_ttx = (tgr >= float(g["ttx"])) & (tgr < float(g["wash"]))
+        LIN = [lin_s if b else lin_0 for b in in_ttx]
+    else:
+        LIN = [lin_s] * tgr.size
 
     def f(j, z):
         H = rg[j] * (Gm @ (W @ z)) + kw[j] * (w @ z)              # structured coupling + slice-wide washout transient
-        return (lin - gtr[j]) * z + 0.5 * (H - np.conj(H) * z * z)
+        return (LIN[j] - gtr[j]) * z + 0.5 * (H - np.conj(H) * z * z)
     z = z0.astype(complex).copy(); out = np.empty((n + 1, z.size), complex); out[0] = z
     for s_ in range(n * sub):
         j = 2 * s_
@@ -396,12 +408,16 @@ def fit(slices, models, n_starts, procs):
         x_start = to_x(START, keys); jobs = []
         for i in slices:
             X0 = [x_start] + [x_start + rng.normal(0, 1.2, nf) for _ in range(n_starts - 1)]
-            sp = os.path.join(OUT, f"scn{i}_{SEED_FROM.get(name, '')}{TAG}_fit.npy")
-            if name in SEED_FROM and os.path.exists(sp):         # half the starts around the seed model's optimum
-                x_seed = to_x({**START, **np.load(sp, allow_pickle=True).item()["params"]}, keys)
+            src = [os.path.join(OUT, f"scn{i}_{m}{TAG}_fit.npy") for m in SEED_FROM.get(name, ())]
+            if src and all(os.path.exists(s_) for s_ in src):  # half the starts around the seed models' optimum
+                p0 = {**START, **np.load(src[0], allow_pickle=True).item()["params"]}
+                for s_ in src[1:]:                               # later sources: only the width factors
+                    q_ = np.load(s_, allow_pickle=True).item()["params"]; p0.update({k: q_[k] for k in WS if k in q_})
+                x_seed = to_x(p0, keys)
                 n_s = n_starts // 2
                 X0 = [x_seed] + [x_seed + rng.normal(0, 0.5, nf) for _ in range(n_s - 1)] + X0[:n_starts - n_s]
-                print(f"[fit {name}] SCN{i}: {n_s} starts seeded from {os.path.basename(sp)}", flush=True)
+                print(f"[fit {name}] SCN{i}: {n_s} starts seeded from " + " + ".join(os.path.basename(s_) for s_ in src),
+                      flush=True)
             jobs += [(i, keys, x0, mi, 1e-4, 1e-7) for x0 in X0]
         with Pool(procs) as pool:
             R = pool.map(_job, jobs, chunksize=1)
@@ -446,7 +462,7 @@ def figure(slices, models):
     fig, ax = plt.subplots(4, len(slices), figsize=(PNAS_DOUBLE, 6.4), sharex="col", squeeze=False,
                            gridspec_kw=dict(hspace=0.15, wspace=0.3, left=0.07, right=0.99, top=0.95, bottom=0.07))
     col = dict(core="#08519c", shell="#e6550d")
-    ls = dict(base="-", tr="--", trl="-", px=":", pxtr="-.", wr="-", wrr=":", wrn="--", wrw="-")
+    ls = dict(base="-", tr="--", trl="-", px=":", pxtr="-.", wr="-", wrr=":", wrn="--", wrw="-", wrwt="--")
     for k, i in enumerate(slices):
         g, tg, model, prep, z0, ti = context(i)
         td = np.arange(int(g["T"])) / 24

@@ -1487,3 +1487,71 @@ slows as a whole by 0.036 c/d between halves, against 0.010 in lobe B (P = 0.97)
 **Proposed test of "factors = widths":** pass a microscopic simulation of the wrw fit (intrinsic widths s_e Δ, fitted
 coupling, finite N) through the same peak pipeline with the measured timing noise. Check whether it reproduces each
 lobe's measured period spread and cross-half covariance.
+
+## 39. Are the wrw factors frequency widths? Microscopic test (2026-12-02, `scn_wrw_micro_check.py`; `coreshell4/dephasing_check/wrw_micro_check.json`)
+
+**Method:**
+- Simulator: `scn_coupling_inference.simulate_cells`, now taking the width factors and per-ensemble timing noise.
+- Real cell counts; intrinsic Lorentzian widths s_e Δ_e; the fitted coupling, including SCN1's residual TTX coupling
+  and hence its frequency pulling.
+- Peak times carry the data's TTX σ_m per ensemble.
+- 20 realisations per slice, for wrw and for the control wrn (s_e = 1).
+- Same statistics as §38 on [t_ttx + 24 h, t_wash):
+  - measured spread hIQR = half-IQR of the full-window frequencies, the quantity the naive widths are fitted to;
+  - stable spread sd_x (cross-half covariance);
+  - σ_m and σ_D.
+- Runtime 45 s.
+
+**Measured TTX frequency spread hIQR (c/d): data | wrn sim median (data percentile) | wrw sim median (percentile):**
+
+| | s_e | Data | wrn | wrw |
+|---|---|---|---|---|
+| SCN1 core A | 3.0 | 0.040 | 0.038 (60 %) | 0.051 (5 %) |
+| SCN1 shell A | 2.49 | 0.034 | 0.045 (5 %) | **0.080 (0 %)** |
+| SCN1 lobe A | | 0.042 | 0.045 (45 %) | **0.058 (0 %)** |
+| SCN1 lobe B | | 0.035 | 0.047 (0 %) | 0.046 (0 %) |
+| SCN2 core B | 1.9 | 0.186 | 0.157 (100 %) | 0.172 (65 %) |
+| SCN2 shell B | 3.0 | 0.032 | 0.034 (30 %) | **0.076 (0 %)** |
+| SCN3 lobe A | | 0.111 | 0.104 (80 %) | 0.102 (80 %) |
+| SCN3 lobe B | | 0.060 | 0.068 (10 %) | 0.064 (40 %) |
+
+Stable spread sd_x, SCN1 lobe A: data 0.027 vs wrn 0.038 (5 %) and wrw 0.052 (0 %).
+
+**Readings:**
+1. **The large factors are NOT static intrinsic widths.** With widths 2.5–3× the measured ones, the cells' measured
+   TTX frequencies would spread 0.058 (SCN1 lobe A) and 0.076 c/d (SCN2 shell B). The data show 0.042 and 0.032,
+   outside all 20 realisations.
+   - This includes the frequency pulling of SCN1's fitted residual coupling (0.028 rad/h).
+   - Pulling cannot rescue the reading in principle either. Coupling strong enough to compress the time-averaged
+     frequencies also slows the dephasing (OA decay rate Δ − K/2), but the data need FAST dephasing with a NARROW
+     measured spread.
+2. **The moderate factors are consistent with widths:**
+   - SCN2 core B (1.9): its measured spread is dominated by 7.4 h timing noise, so the test cannot discriminate.
+   - SCN3 (0.64–1.11): wrw's percentiles are 30–80 %.
+3. **Even s_e = 1 over-predicts the measured spread** in SCN1 lobe B and SCN2 lobe A. The naive widths already contain
+   the timing error, which the simulation adds a second time. So the intrinsic widths consistent with the period sample
+   are at or below the naive widths, as §22 implied.
+4. **σ_D calibration.** Without any phase noise, the simulations still give σ_D medians of 1–5 h. The estimator is
+   positively biased by clipping and the GAP filter. The data's σ_D = 0 lies at the 0th percentile, which strengthens
+   §38's exclusion of cycle-to-cycle phase diffusion.
+
+**What the excess dephasing must be:** a dephasing that leaves no lasting per-cell frequency difference over the TTX
+window and no cycle-to-cycle accumulation. The natural candidate is SLOW frequency wandering, with a correlation time
+of about a day or longer:
+- it averages out of the window-mean frequency;
+- it is invisible to the lag-1/2 interval moments, because consecutive periods change together;
+- it still accumulates phase spread.
+
+It is lobe-wide in SCN1 (lobe A, which also slows as a whole by 0.036 c/d) and SCN2 (lobe B). Under OA it acts like
+extra width only approximately: slow wandering dephases ∝ t² at first, then ∝ t.
+
+**Consequences for the model and paper:**
+- The factors s_e > 1 should be described as an effective, TTX-specific dephasing rate, not as intrinsic frequency
+  widths.
+- The coupled-state analyses (post-washout coupling, the SNIC distance) should use the measured (naive) widths. One
+  option is to apply s_e only during TTX.
+- A wrw variant with the factors active only under TTX would test whether the coupled epochs need them at all.
+
+**Direct test of slow wandering:** residuals of each cell's TTX phase from its linear fit. Static frequencies plus
+timing noise give unstructured residuals; slow wandering gives residuals autocorrelated over days that grow with the
+window. Compare per lobe, including their contribution to the coherence decay.

@@ -202,14 +202,18 @@ def model_coupling(i, model, ttx, wash):
 def simulate_cells(i, p, sigma, seed, offset=0.0):
     """One microscopic realisation of fit p (real cell counts): noisy peak times per epoch per cell (as data_inputs).
     offset: SD (h) of a static per-cell shift of all its peak times (waveform / reporter offset between the PER2 peak
-    and the clock phase; persistent, so the lag-2 instrument cannot remove it)."""
+    and the clock phase; persistent, so the lag-2 instrument cannot remove it).
+    sigma: peak-timing SD (h) per epoch (pre, TTX, post), or (3, 4) per epoch and ensemble. Width factors s_e of
+    model wrw (p['s_cA'], …) scale the intrinsic Lorentzian widths of their ensemble (1 if absent)."""
     g, tg, mdl, prep, z0, ti = C4.context(i)
     rng = np.random.default_rng(seed); ne = tg["n"].astype(int); ens = np.repeat(np.arange(4), ne); N = ens.size
+    wf = np.array([p.get(k, 1.0) for k in C4.WS])
+    sig = np.asarray(sigma, float); sig = np.repeat(sig[:, None], 4, axis=1) if sig.ndim == 1 else sig
     om = np.empty(N); th = np.empty(N)
     for e in range(4):
         c = np.where(mdl["ens"] == e)[0]; wc = mdl["w"][c] / mdl["w"][c].sum(); cols = np.where(ens == e)[0]
         k = c[rng.choice(c.size, size=cols.size, p=wc)]
-        om[cols] = mdl["Om"][k] + mdl["De"][k] * np.tan(np.pi * (rng.random(k.size) - 0.5))
+        om[cols] = mdl["Om"][k] + wf[e] * mdl["De"][k] * np.tan(np.pi * (rng.random(k.size) - 0.5))
         r = np.clip(np.abs(z0[k]), 1e-9, 1 - 1e-9)
         th[cols] = np.angle(z0[k]) + 2 * np.arctan((1 - r) / (1 + r) * np.tan(np.pi * (rng.random(k.size) - 0.5)))
     om = np.clip(om, 2 * np.pi / 34, 2 * np.pi / 16)                              # keep single cycles in band
@@ -240,7 +244,7 @@ def simulate_cells(i, p, sigma, seed, offset=0.0):
         tc = np.sort(tc[tc > tt[0]])
         pc = []
         for e_, (a, b) in enumerate(bnd):
-            q = tc[(tc >= a) & (tc < b)]; q = q + shift[c] + rng.normal(0, sigma[e_], q.size)
+            q = tc[(tc >= a) & (tc < b)]; q = q + shift[c] + rng.normal(0, sig[e_, ens[c]], q.size)
             pc.append(np.sort(q[(q >= a) & (q < b)]))
         peaks.append(pc)
     se = np.asarray(tg["se"])[np.argsort(tg["ens"], kind="stable")]                 # per-cell SE (c/d), ensemble order
