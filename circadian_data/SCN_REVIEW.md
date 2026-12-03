@@ -1709,3 +1709,45 @@ fold at 8.02 with period → 2·10⁴ h, which is SNIC-like.
 - Re-entrainment is slower after advances (east) than delays, and the shells lag the cores by 3–8 days.
 - SCN3 after +8 h: core 26 d / shell 30 d (tr: 11 / 18). It sits just above the shell-locking SNIC, so it is the most
   sensitive slice.
+
+## 43. Held-out test: wrwt without the post-washout phase term (model wrwth) (2026-12-03, server + PyCoBi)
+
+**Setup:**
+- wrwth = wrwt fitted without the post-washout core–shell phase term, so the shell drift behind the data's κ/Δω
+  (§34) is NOT fitted.
+- 48 starts: half reuse wrwt's TTX and washout-kick parameters with ALL couplings drawn fresh around START, half
+  generic.
+- Then PyCoBi on the post-washout network (`pycobi/scn<i>_wrwth.npy`).
+
+| | Data κ/Δω | wrwt (phase fitted) | **wrwth (held out)** | wrwth post-washout K_cc / K_cs / K_ss (rad/h) |
+|---|---|---|---|---|
+| SCN1 | 0.86 | 0.886 | **0.742** (fold 13.1, x_post 9.7) | 0.203 / 0.0173 / 0.089 (wrwt 0.237 / 0.0204 / 0.095) |
+| SCN2 | 1.51 | 1.487 | **no fold** (x_post 278) | 5.25 / 0.235 / 0.0008 (degenerate) |
+| SCN3 | 1.03 | 1.066 | **1.133** (fold 14.8, x_post 16.7) | 0.431 / 0.0145 / 0.238 (wrwt 0.544 / 0.0142 / 0.22) |
+
+**SCN1 and SCN3: the regime is predicted correctly and the distance to within 10–14 %.**
+- SCN1 is predicted below shell locking: 0.74 vs 0.86. Its predicted lead grows faster than observed (≈ 4.7 vs 3 h by
+  day 15).
+- SCN3 is predicted just above it: 1.13 vs 1.03.
+- The ordering SCN1 < SCN3 holds.
+- The couplings move little from wrwt: K_cs −15 % and +2 %. The post-washout coherence, the pre-TTX state and the
+  shared f_post already pin the structure.
+- The fits are less reproducible than wrwt: 3 and 5 starts within 5 % of the optimum, against 6 and 16.
+
+**SCN2: not identified without the post-washout phase.** The optimum is degenerate:
+- f_post = 8.3 (post-washout coupling 8× the pre-TTX coupling), K_ss → 0, g_tr at its bound;
+- only 1 start lies within 5 % of the optimum, and every ensemble RMSE is worse than wrwt's;
+- it trades the post-washout structure for a better pre-TTX phase term (0.42 vs 1.50 × 10⁻³). With one multiplier
+  f_post linking pre-TTX and post-washout coupling, SCN2's pre-TTX shell lead and its post-washout lead pull the
+  structure in different directions.
+
+The shells come out locked (consistent with the data's 1.51), but with a lead of about 0 instead of the observed
+1.5–2.5 h. So the SCN2 prediction fails quantitatively.
+
+**For the paper:**
+1. With the post-washout drift fitted (wrwt), the model reproduces the data's κ/Δω within 3.5 %.
+2. Predicted from coherence and pre-TTX data alone, it gets the locking regime of SCN1 and SCN3 right and their
+   distance to the SNIC within about 15 %.
+3. SCN2 needs the post-washout phase to identify its post-washout coupling.
+
+Phrase (1) as consistency and (2) as the held-out prediction, with SCN2 as the stated limitation.
