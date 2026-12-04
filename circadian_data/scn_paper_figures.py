@@ -30,8 +30,24 @@ Figure "dynamics" (scn_dynamics_<model>): dynamical consequences of the measured
   E  SCN1 entrainment classes at the fitted coupling (light to the cores only) and class areas per slice
   F  SCN1 daily phase error after an 8-h eastward shift; re-entrainment times of cores and shells per shift and slice
 
-    PATH="$HOME/conda/envs/pycobi/bin:$PATH" python scn_paper_figures.py [--models wrwt]   (v2 models: tr,base)
-Output: ~/OneDrive/manuscripts/PRL_2026/LMMF/figures/scn_{fits,dynamics}_<model>.{png,svg,pdf}
+SI figure "processing" (scn_si_processing): how phases and frequencies are obtained (SCN1 example cell)
+  A  raw trace and epoch-wise baseline;  B  detrended + normalised, smoothed, peaks (hatched: first 24 h after a
+     treatment change, not used for frequencies);  C  phase, linear between peaks, not across treatment changes (v3)
+  D  TTX period from peak time vs cycle number, cycles counted against the slice reference period (missed peak)
+  E  slice and lobe coherence with the measurement ceiling c(t); hatched: masked hours (v3 targets)
+  F  synthetic-trace validation, estimated vs true TTX frequency (SCN1–3; cached scn_si_frequency_validation.npy)
+  G  SE calibration (robust error SD vs predicted SE);  H  SCN1 frequencies before / under / after TTX
+  I  TTX frequency SEs vs the TTX spread (dashed: half IQR)
+SI figure "slices" (scn_si_slices_<model>): SCN1–3 in columns
+  A  TTX-frequency map (dorsal up), core/shell boundary, arrows → core, lobes A/B
+  B  phases relative to the slice mean phase, cells sorted by ensemble and TTX frequency
+  C, D  core vs shell coherence of lobe A / B: data, fitted finite-N observable, ceiling
+  E  shell − core phase difference per lobe, data vs model
+
+    PATH="$HOME/conda/envs/pycobi/bin:$PATH" python scn_paper_figures.py [--models wrwt] [--figs fits,dynamics,si]
+        (v2 models: tr,base)
+Output: ~/OneDrive/manuscripts/PRL_2026/LMMF/figures/scn_{fits,dynamics,si_slices}_<model>.{png,svg,pdf},
+        scn_si_processing.{png,svg,pdf}
 """
 import os, sys, json
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -178,16 +194,20 @@ def fig_fits(model):
     a = fig.add_subplot(e_[0]); b = fig.add_subplot(e_[1], sharex=a)
     for ax_ in (a, b):
         ax_.axvspan(g["ttx"] / 24, g["wash"] / 24, color="0.92", lw=0)
+    msk = (gv["mask"] > 0) & np.all([np.isfinite(tg["R"][e] * tg["c"][e]) for e in range(4)], axis=0)
+    M_ = lambda v: np.where(msk, v, np.nan)                                        # data on the fitted hours only
+    brk = lambda v: np.where(np.r_[False, np.abs(np.diff(v)) > 12], np.nan, v)      # no lines across ±12 h wraps
     for e, col in ((0, C_CORE), (1, C_SHELL), (2, C_CORE2), (3, C_SHELL2)):
-        a.plot(td, tg["R"][e], color=col, lw=0.5, alpha=0.7)
+        a.plot(td, M_(tg["R"][e]), color=col, lw=0.5, alpha=0.7)
         a.plot(tt, Rmod[:, e], color=col, lw=1.1)
     for L, col in ((0, "#1b7837"), (1, "#762a83")):
-        b.plot(td, np.angle(tg["Z"][2 * L + 1] * np.conj(tg["Z"][2 * L])) * CPD, color=col, lw=0.5, alpha=0.7)
-        b.plot(tt, np.angle(r["Ze"][:, 2 * L + 1] * np.conj(r["Ze"][:, 2 * L])) * CPD, color=col, lw=1.1,
+        b.plot(td, brk(M_(np.angle(tg["Z"][2 * L + 1] * np.conj(tg["Z"][2 * L])) * CPD)), color=col, lw=0.5, alpha=0.7)
+        b.plot(tt, brk(np.angle(r["Ze"][:, 2 * L + 1] * np.conj(r["Ze"][:, 2 * L])) * CPD), color=col, lw=1.1,
                label=f"lobe {'AB'[L]}")
     a.set_ylim(0, 1.02); a.set_ylabel("R"); plt.setp(a.get_xticklabels(), visible=False)
-    b.set_ylim(-6, 6); b.axhline(0, color="0.6", lw=0.5); b.set_ylabel("shell − core (h)"); b.set_xlabel("time (days)")
-    b.legend(frameon=False, fontsize=5, loc="lower left", ncol=2)
+    b.set_ylim(-12, 12); b.set_yticks([-12, -6, 0, 6, 12]); b.axhline(0, color="0.6", lw=0.5)
+    b.set_ylabel("shell − core (h)"); b.set_xlabel("time (days)"); b.set_xlim(0, T / 24)
+    b.legend(frameon=False, fontsize=5, loc="lower left", ncol=1)
     a.legend(handles=[plt.Line2D([], [], color=C_CORE, label="core A"), plt.Line2D([], [], color=C_SHELL, label="shell A"),
                       plt.Line2D([], [], color=C_CORE2, label="core B"), plt.Line2D([], [], color=C_SHELL2, label="shell B"),
                       plt.Line2D([], [], color="0.4", lw=0.5, label="data"),
@@ -398,9 +418,293 @@ def fig_dynamics(model):
     save(fig, f"scn_dynamics_{model}")
 
 
-if __name__ == "__main__":
-    arg = lambda k, d_: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d_
+# ─── SI figure: processing and frequency estimation ──────────────────────────────────────────────
+def hatch_spans(a, t, bad, **kw):
+    """Hatched spans over the runs of `bad` (bool over the time grid t, days)."""
+    edges = np.flatnonzero(np.diff(np.r_[0, bad.astype(int), 0]))
+    for s_, e_ in zip(edges[::2], edges[1::2]):
+        a.axvspan(t[s_], t[min(e_, t.size - 1)], facecolor="none", edgecolor="0.55", hatch="/////", lw=0, zorder=1.5)
+
+
+def validation(slices):
+    """Synthetic-trace validation of the TTX/pre/post frequencies (scn_frequency_figure.validate), cached."""
+    import scn_frequency_figure as FF
+    f = MP("writeup", "scn_si_frequency_validation.npy")
+    if os.path.exists(f):
+        V = np.load(f, allow_pickle=True).item()
+        if all(i in V for i in slices):
+            return V
+    V = {i: FF.validate(i, "epoch") for i in slices}
+    np.save(f, V)
+    return V
+
+
+def fig_si_processing():
+    import scn_targets as TG, scn_common as S, scn_epoch_processing as EP
+    import scn_processing_slides as SP, scn_coreshell4 as C4, scn_frequency_figure as FF
+    from scipy.ndimage import gaussian_filter1d
+    from scipy.stats import spearmanr
     set_prl_style("pnas")
+    fig = plt.figure(figsize=(PNAS_DOUBLE, 5.6))
+    gs = GridSpec(2, 1, figure=fig, height_ratios=(2.0, 1.0), hspace=0.3, left=0.075, right=0.975, top=0.965,
+                  bottom=0.075)
+    top = gs[0].subgridspec(1, 2, wspace=0.27, width_ratios=(1.55, 1.0))
+    lft = top[0].subgridspec(3, 1, hspace=0.24); rgt = top[1].subgridspec(2, 1, hspace=0.5)
+    bot = gs[1].subgridspec(1, 4, wspace=0.5)
+    g = TG.load(EX); gv = C4.tgload(EX); X, _ = S.load(EX); T = int(g["T"]); td = np.arange(T) / 24
+    ttx, wash = int(g["ttx"]), int(g["wash"]); W = FF.windows(g)
+    k = SP.example_cell(g, X); x = X[:, g["cells"][k]]
+    base = np.empty(T); y = np.empty(T); ys = np.empty(T); pk = []
+    for a_, b_ in EP.bounds(T, ttx, wash):
+        seg = x[a_:b_, None]; bl = EP.baseline(seg, TG.PIPE["baseline_kind"]); base[a_:b_] = bl[:, 0]
+        yy = EP.normalise(seg - bl, TG.PIPE["norm"])[:, 0]; y[a_:b_] = yy
+        ys[a_:b_] = gaussian_filter1d(yy, EP.SMOOTH_H); pk.append(a_ + EP.segment_peaks(yy))
+    pk = np.concatenate(pk)
+    sc = x.max()
+    # A: raw trace and epoch-wise baseline
+    aA = fig.add_subplot(lft[0]); aB = fig.add_subplot(lft[1], sharex=aA); aC = fig.add_subplot(lft[2], sharex=aA)
+    for a in (aA, aB, aC):
+        a.axvspan(ttx / 24, wash / 24, color="0.92", lw=0)
+    aA.plot(td, x / sc, color="0.2", lw=0.6, label="PER2::LUC (one cell of SCN1)")
+    for j, (a_, b_) in enumerate(EP.bounds(T, ttx, wash)):
+        aA.plot(td[a_:b_], base[a_:b_] / sc, color="#e08a00", lw=1.0, label="epoch-wise baseline" if j == 0 else None)
+    aA.set_ylabel("raw (a.u.)"); aA.set_yticks([]); aA.legend(frameon=False, fontsize=5, ncol=2, loc="upper right")
+    aA.set_ylim(top=aA.get_ylim()[1] * 1.15)
+    aA.text(0.5 * (ttx + wash) / 24, 0.3, "TTX", ha="center", fontsize=6, transform=aA.get_xaxis_transform())
+    pnas_panel_label(aA, "A", dx=-14)
+    # B: detrended + normalised, smoothed, peaks; hatched: first 24 h after a treatment change (not used for f)
+    aB.plot(td, y, color="0.7", lw=0.5, label="detrended, normalised")
+    aB.plot(td, ys, color="k", lw=0.8, label="smoothed")
+    aB.plot(pk / 24, np.interp(pk, np.arange(T), ys), "v", color="#b2182b", ms=2.5, label="peaks")
+    bad = np.zeros(T, bool); bad[ttx:ttx + S.TRANSIENT_H] = True; bad[wash:wash + S.TRANSIENT_H] = True
+    hatch_spans(aB, td, bad)
+    aB.set_ylabel("normalised"); aB.set_ylim(-1.6, 2.3)
+    aB.legend(frameon=False, fontsize=5, ncol=3, loc="upper right", handlelength=1.2, columnspacing=0.8)
+    pnas_panel_label(aB, "B", dx=-14)
+    # C: phase, linear between peaks, never across a treatment change (≤ 1 period extrapolation)
+    ph = np.mod(gv["PH"][:, k], 2 * np.pi); ph[np.r_[False, np.diff(ph) < -np.pi]] = np.nan
+    aC.plot(td, ph, color="k", lw=0.7)
+    aC.plot(pk / 24, np.zeros(pk.size), "v", color="#b2182b", ms=2.5, clip_on=False)
+    aC.set_yticks([0, np.pi, 2 * np.pi]); aC.set_yticklabels(["0", "π", "2π"]); aC.set_ylim(-0.3, 2 * np.pi + 0.3)
+    aC.set_ylabel("phase θ"); aC.set_xlabel("time (days)"); aC.set_xlim(0, T / 24)
+    plt.setp(aA.get_xticklabels(), visible=False); plt.setp(aB.get_xticklabels(), visible=False)
+    pnas_panel_label(aC, "C", dx=-14)
+    # D: period from peak times vs cycle number (TTX window), cycle slips counted against the slice reference period
+    tps = FF.peaks_epoch(X[:, g["cells"]], ttx, wash); a_, b_ = W["ttx"]
+    p_ref = FF.reference_period(tps, a_, b_); f, se, _ = FF.frequencies(tps, a_, b_)
+    info = {}
+    for c, tp in enumerate(tps):
+        tt = FF.clean_peaks(tp[(tp >= a_) & (tp < b_)], p_ref)
+        if tt.size < 4 or not np.isfinite(f[c]):
+            continue
+        n = np.r_[0.0, np.cumsum(np.maximum(1.0, np.round(np.diff(tt) / p_ref)))]
+        cf = np.polyfit(n, tt, 1); info[c] = (tt, n, cf, np.std(tt - np.polyval(cf, n)))
+    med_res = np.median([v[3] for v in info.values()])
+    clean = [c for c, v in info.items() if np.all(np.diff(v[1]) == 1) and v[0].size >= 5 and v[3] < med_res]
+    slip = sorted([c for c, v in info.items() if np.sum(np.diff(v[1]) == 2) == 1 and np.all(np.diff(v[1]) <= 2)
+                   and v[3] < med_res], key=lambda c: abs(f[c] - np.nanmedian(f)))
+    fq = np.array([f[c] for c in clean])
+    pick = [clean[int(np.argmin(np.abs(fq - np.quantile(fq, q))))] for q in (0.08, 0.92)] + slip[:1]
+    a = fig.add_subplot(rgt[0])
+    cols = ("#1b9e77", "#d95f02", "#e7298a"); labs = []
+    for c, col in zip(pick, cols):
+        tt, n, cf, _ = info[c]; y0 = tt[0]
+        a.plot(n, tt - y0 - n * p_ref, "o", color=col, ms=2.5)
+        nn = np.linspace(0, n[-1], 50); a.plot(nn, np.polyval(cf, nn) - y0 - nn * p_ref, color=col, lw=0.8)
+        labs.append([np.polyval(cf, n[-1]) - y0 - n[-1] * p_ref, n[-1] + 0.25, f"{f[c]:.3f} ± {se[c]:.3f}", col])
+        for j in np.flatnonzero(np.diff(n) == 2):
+            nm = n[j] + 1; a.plot(nm, np.polyval(cf, nm) - y0 - nm * p_ref, "o", mfc="w", mec=col, ms=2.5)
+            a.annotate("missed peak", xy=(nm, np.polyval(cf, nm) - y0 - nm * p_ref), xytext=(0, 5),
+                       textcoords="offset points", fontsize=4.8, color=col, ha="center", va="bottom")
+    labs.sort(key=lambda q: q[0]); gap = 0.07 * np.ptp(a.get_ylim())         # labels: no overlap
+    for j in range(1, len(labs)):
+        labs[j][0] = max(labs[j][0], labs[j - 1][0] + gap)
+    for yl_, xl_, s_, col in labs:
+        a.text(xl_, yl_, s_, color=col, fontsize=4.8, va="center")
+    a.axhline(0, color="0.6", lw=0.5, ls=":")
+    a.set_xlim(-0.3, max(info[c][1][-1] for c in pick) + 2.6)
+    a.set_xlabel("cycle number n (TTX)"); a.set_ylabel(r"peak time $-\,n P_\mathrm{ref}$ (h)")
+    a.set_title(f"SCN{EX}, $P_\\mathrm{{ref}}$ = {p_ref:.1f} h; f ± SE (c/d)", fontsize=5.5)
+    pnas_panel_label(a, "D", dx=-22)
+    # E: coherence of the slice and the lobes with the measurement ceiling; hatched: masked hours
+    a = fig.add_subplot(rgt[1])
+    a.axvspan(ttx / 24, wash / 24, color="0.92", lw=0)
+    hatch_spans(a, td, gv["mask"] <= 0)
+    a.plot(td, gv["c"], color="0.4", ls=":", lw=0.9, label="ceiling c(t)")
+    a.plot(td, gv["RA"], color="#1b7837", lw=0.8, label="lobe A"); a.plot(td, gv["RB"], color="#762a83", lw=0.8,
+                                                                         label="lobe B")
+    a.plot(td, gv["R"], color="k", lw=1.1, label="slice")
+    a.set_ylim(0, 1.03); a.set_xlim(0, T / 24); a.set_xlabel("time (days)"); a.set_ylabel("coherence R")
+    a.legend(frameon=False, fontsize=4.8, ncol=2, loc="lower right", handlelength=1.2, columnspacing=0.8)
+    a.set_xticks(np.arange(0, T / 24, 4))
+    pnas_panel_label(a, "E", dx=-22)
+    # F–I: validation with synthetic traces (SCN1–3) and the TTX frequencies and their errors
+    V = validation(SL); FR = {i: FF.analyse(i, "epoch") for i in SL}
+    a = fig.add_subplot(bot[0]); lim = (0.75, 1.25)
+    for kk, i in enumerate(SL):
+        e_, t_ = V[i]["ttx"]["est"], V[i]["ttx"]["true"]; m = np.isfinite(e_) & np.isfinite(t_)
+        a.plot(t_[m], e_[m], ".", ms=1.2, color=C_SL[kk], alpha=0.5, label=f"SCN{i}", rasterized=True)
+    est = np.concatenate([V[i]["ttx"]["est"] for i in SL]); tru = np.concatenate([V[i]["ttx"]["true"] for i in SL])
+    m = np.isfinite(est) & np.isfinite(tru)
+    a.plot(lim, lim, color="k", lw=0.6); a.set_xlim(lim); a.set_ylim(lim)
+    a.text(0.04, 0.97, f"ρ = {spearmanr(tru[m], est[m])[0]:.2f}\nmedian |err| {np.median(np.abs(est[m] - tru[m])):.3f} c/d",
+           transform=a.transAxes, va="top", fontsize=5)
+    a.set_xlabel("true TTX freq. (c/d)"); a.set_ylabel("estimated (c/d)")
+    a.set_title("synthetic traces", fontsize=5.5)
+    a.legend(frameon=False, fontsize=4.8, loc="lower right", markerscale=3, handletextpad=0.1)
+    pnas_panel_label(a, "F", dx=-22)
+    a = fig.add_subplot(bot[1]); lo_, hi_ = 3e-3, 0.3
+    for kk, i in enumerate(SL):
+        e_ = V[i]["ttx"]["est"] - V[i]["ttx"]["true"]; s_ = V[i]["ttx"]["se"]; m = np.isfinite(e_) & np.isfinite(s_)
+        e_, s_ = e_[m], s_[m]; qb = np.quantile(s_, np.linspace(0, 1, 6)); xc, yc = [], []
+        for lo, hi in zip(qb[:-1], qb[1:]):
+            q = (s_ >= lo) & (s_ <= hi)
+            if q.sum() > 10:
+                xc.append(np.median(s_[q])); yc.append(1.4826 * np.median(np.abs(e_[q])))
+        a.plot(xc, yc, "o-", color=C_SL[kk], ms=2.5, lw=0.8, label=f"SCN{i}")
+    a.plot([lo_, hi_], [lo_, hi_], color="k", lw=0.6); a.set_xscale("log"); a.set_yscale("log")
+    a.set_xlim(lo_, hi_); a.set_ylim(lo_, hi_)
+    a.set_xlabel("predicted SE (c/d)"); a.set_ylabel("robust error SD (c/d)")
+    a.set_title("synthetic traces, TTX", fontsize=5.5)
+    a.legend(frameon=False, fontsize=4.8, loc="upper left"); pnas_panel_label(a, "G", dx=-24)
+    a = fig.add_subplot(bot[2]); bins = np.linspace(0.75, 1.25, 41)
+    for c_, lab, col in (("pre", "before TTX", "#4d4d4d"), ("ttx", "TTX", "#b2182b"), ("post", "after washout", "#2166ac")):
+        v = FR[EX]["f"][c_]; v = v[np.isfinite(v)]
+        a.hist(v, bins=bins, density=True, histtype="step", color=col, lw=0.9, label=lab)
+    a.set_xlim(0.75, 1.25); a.set_yticks([]); a.set_xlabel(f"SCN{EX} frequency (c/d)"); a.set_ylabel("density")
+    a.legend(frameon=False, fontsize=4.8, loc="upper right", handlelength=1.0); pnas_panel_label(a, "H", dx=-12)
+    a = fig.add_subplot(bot[3]); bse = np.geomspace(2e-3, 0.3, 26)
+    for kk, i in enumerate(SL):
+        s_ = FR[i]["se"]["ttx"]; s_ = s_[np.isfinite(s_)]; ft = FR[i]["f"]["ttx"]; ft = ft[np.isfinite(ft)]
+        a.hist(s_, bins=bse, histtype="step", color=C_SL[kk], lw=0.9, label=f"SCN{i}")
+        a.axvline(0.5 * np.subtract(*np.percentile(ft, [75, 25])), color=C_SL[kk], ls="--", lw=0.8)
+    a.set_xscale("log"); a.set_yticks([]); a.set_xlabel("TTX frequency SE (c/d)"); a.set_ylabel("cells")
+    a.legend(frameon=False, fontsize=4.8, loc="upper left", handlelength=1.0); pnas_panel_label(a, "I", dx=-12)
+    save(fig, "scn_si_processing")
+
+
+# ─── SI figure: per-slice core/shell maps, phase rasters and coherence fits ─────────────────────
+def fig_si_slices(model):
+    import scn_targets as TG, scn_coreshell4 as C4
+    import scn_coreshell_frequency as CF, scn_coreshell_geometry as GE, scn_orientation as OR
+    set_prl_style("pnas")
+    geo = json.load(open(MP("writeup", "scn_core_shell_geometry.json")))["slices"]
+    fig = plt.figure(figsize=(PNAS_DOUBLE, 7.0))
+    gs = GridSpec(3, len(SL), figure=fig, height_ratios=(1.3, 1.1, 2.5), hspace=0.2, wspace=0.3, left=0.085,
+                  right=0.915, top=0.965, bottom=0.065)
+    ECOL = (C_CORE, C_SHELL, C_CORE2, C_SHELL2); ELAB = ("cA", "sA", "cB", "sB"); LCOL = ("#1b7837", "#762a83")
+    def map_frame(i):                       # display-frame coordinates, half width, y range incl. lobe labels
+        d = CF.slice_data(i); A, c0 = OR.display(i); Pd = (d["xy"] - c0) @ A.T; half = 0.55 * np.ptp(Pd, axis=0).max()
+        return half, Pd[:, 1].min() - 0.06 * half, Pd[:, 1].max() + 0.28 * half
+    ratio = max(max(1.6, (hi - lo) / h) for h, lo, hi in map(map_frame, SL))       # common box aspect
+    for kk, i in enumerate(SL):
+        g = C4.tgload(i); tg = C4.load_targets(i); T = int(g["T"]); td = np.arange(T) / 24
+        ttx, wash = g["ttx"] / 24, g["wash"] / 24
+        # A: map (display frame: dorsal up), core/shell boundary, arrows → core, lobe labels
+        d = CF.slice_data(i); xl, yl, ex, ey = GE.frame(d); gr = geo[str(i)]
+        A, c0 = OR.display(i); Pd = (d["xy"] - c0) @ A.T
+        a = fig.add_subplot(gs[0, kk])
+        sc = a.scatter(Pd[:, 0], Pd[:, 1], c=d["f"] - np.median(d["f"]), cmap="RdBu_r", vmin=-0.08, vmax=0.08,
+                       s=2.5, lw=0)
+        core_boundary(a, d, gr, GE, A=A, c0=c0)
+        u = np.array(gr["core_dir"]); half = 0.55 * np.ptp(Pd, axis=0).max()
+        for L, s_ in ((0, -1.0), (1, 1.0)):
+            v = A @ (s_ * u[0] * ex + u[1] * ey); cL = A @ (d["cen"][L] - c0)
+            a.annotate("", xy=cL + 0.35 * half * v, xytext=cL, arrowprops=dict(arrowstyle="->", lw=0.8, color="k"))
+            top_ = Pd[d["lobe"] == L, 1].max()
+            a.text(cL[0], top_ + 0.06 * half, "AB"[L], ha="center", va="bottom", fontsize=6.5, fontweight="bold",
+                   color=LCOL[L])
+        mid = 0.5 * (Pd.max(0) + Pd.min(0)); ylo, yhi = Pd[:, 1].min() - 0.06 * half, Pd[:, 1].max() + 0.28 * half
+        span = ratio * half; ym = 0.5 * (ylo + yhi)
+        a.set_xlim(mid[0] - half, mid[0] + half); a.set_ylim(ym - span / 2, ym + span / 2)
+        a.set_aspect("equal"); a.set_xticks([]); a.set_yticks([])
+        a.set_xlabel(r"lateral $\leftarrow$ midline $\rightarrow$ lateral", fontsize=5, labelpad=1.5)
+        a.set_ylabel(r"ventral $\rightarrow$ dorsal", fontsize=5, labelpad=1.5)
+        a.set_title(f"SCN{i}", fontsize=7, fontweight="bold")
+        if kk == 0:
+            pnas_panel_label(a, "A", dx=-14)
+        if kk == len(SL) - 1:
+            cax = a.inset_axes([1.04, 0.1, 0.045, 0.8])
+            cb = fig.colorbar(sc, cax=cax, ticks=[-0.08, 0, 0.08]); cb.ax.set_yticklabels(["−.08", "0", "+.08"])
+            cb.set_label("TTX f − median (c/d)", fontsize=5)
+        # B: phase raster relative to the slice mean phase, cells sorted by ensemble and TTX frequency (fast on top)
+        PH = g["PH"][:, tg["idx"]]; Psi = np.angle(TG.mean_field(PH))
+        rel = np.angle(np.exp(1j * (PH - Psi[:, None])))
+        order = np.concatenate([np.where(tg["ens"] == e)[0][np.argsort(-tg["f"][tg["ens"] == e])] for e in range(4)])
+        a = fig.add_subplot(gs[1, kk])
+        im = a.imshow(rel[:, order].T, aspect="auto", cmap="twilight_shifted", vmin=-np.pi, vmax=np.pi,
+                      extent=(0, T / 24, order.size, 0), interpolation="nearest", rasterized=True)
+        cum = np.r_[0, np.cumsum(tg["n"])]
+        for b_ in cum[1:-1]:
+            a.axhline(b_, color="k", lw=0.6 if b_ == cum[2] else 0.35)
+        for t_ in (ttx, wash):
+            a.axvline(t_, color="k", lw=0.5, ls="--")
+        a.set_yticks(0.5 * (cum[:-1] + cum[1:])); a.set_yticklabels(ELAB, fontsize=5)
+        for tl, col in zip(a.get_yticklabels(), ECOL):
+            tl.set_color(col); tl.set_fontweight("bold")
+        a.tick_params(axis="y", length=0, pad=1.5); plt.setp(a.get_xticklabels(), visible=False)
+        if kk == 0:
+            a.set_ylabel("cells", fontsize=5.5); pnas_panel_label(a, "B", dx=-14)
+        if kk == len(SL) - 1:
+            cax = a.inset_axes([1.04, 0.1, 0.045, 0.8])
+            cb = fig.colorbar(im, cax=cax, ticks=[-np.pi, 0, np.pi]); cb.ax.set_yticklabels(["−π", "0", "π"])
+            cb.set_label("θ − Ψ (rad)", fontsize=5)
+        # C–E: core vs shell coherence of each lobe (data thin, fitted finite-N observable thick, ceiling dotted),
+        # shell − core phase difference
+        r = np.load(MP("coreshell4", f"scn{i}_{model}{C4.TAG}_fit.npy"), allow_pickle=True).item()
+        tt = r["ti"] / 24; Rmod, _ = C4.observables(r["params"], i, r["Ze"], r["Z"])
+        msk = (g["mask"] > 0) & np.all([np.isfinite(tg["R"][e] * tg["c"][e]) for e in range(4)], axis=0)
+        M_ = lambda v: np.where(msk, v, np.nan)                                    # data on the fitted hours only
+        sub = gs[2, kk].subgridspec(3, 1, hspace=0.16)
+        axs = [fig.add_subplot(sub[j]) for j in range(3)]
+        for a in axs:
+            a.axvspan(ttx, wash, color="0.92", lw=0); a.set_xlim(0, T / 24)
+        for L in (0, 1):
+            a = axs[L]
+            for e in (2 * L, 2 * L + 1):
+                a.plot(td, M_(tg["c"][e]), color=ECOL[e], lw=0.5, ls=":")
+                a.plot(td, M_(tg["R"][e]), color=ECOL[e], lw=0.5, alpha=0.75)
+                a.plot(tt, Rmod[:, e], color=ECOL[e], lw=1.1)
+            a.set_ylim(0, 1.03); plt.setp(a.get_xticklabels(), visible=False)
+            a.text(0.015, 0.05, f"lobe {'AB'[L]}", transform=a.transAxes, fontsize=5.5, color=LCOL[L],
+                   fontweight="bold")
+            if kk == 0:
+                a.set_ylabel("R")
+        a = axs[2]
+        def unwrap_breaks(v):                                                     # no lines across ±12 h wraps
+            v = v.copy(); v[1:][np.abs(np.diff(v)) > 12] = np.nan; return v
+        for L in (0, 1):
+            a.plot(td, unwrap_breaks(M_(np.angle(tg["Z"][2 * L + 1] * np.conj(tg["Z"][2 * L])) * CPD)), color=LCOL[L],
+                   lw=0.5, alpha=0.75)
+            a.plot(tt, unwrap_breaks(np.angle(r["Ze"][:, 2 * L + 1] * np.conj(r["Ze"][:, 2 * L])) * CPD),
+                   color=LCOL[L], lw=1.1, label=f"lobe {'AB'[L]}")
+        a.axhline(0, color="0.6", lw=0.5); a.set_ylim(-12, 12); a.set_yticks([-12, -6, 0, 6, 12])
+        a.set_xlabel("time (days)")
+        if kk == 0:
+            a.set_ylabel("shell − core (h)")
+            pnas_panel_label(axs[0], "C", dx=-24); pnas_panel_label(axs[1], "D", dx=-24)
+            pnas_panel_label(axs[2], "E", dx=-24)
+            axs[0].legend(handles=[plt.Line2D([], [], color=C_CORE, label="core"),
+                                   plt.Line2D([], [], color=C_SHELL, label="shell"),
+                                   plt.Line2D([], [], color="0.4", lw=0.5, label="data"),
+                                   plt.Line2D([], [], color="0.4", lw=1.1, label="model"),
+                                   plt.Line2D([], [], color="0.4", lw=0.5, ls=":", label="ceiling")],
+                          frameon=False, fontsize=5, loc="lower left", bbox_to_anchor=(0.0, 1.0), ncol=5,
+                          handlelength=1.4, columnspacing=1.0, handletextpad=0.4, borderaxespad=0.1)
+            a.legend(frameon=False, fontsize=4.6, loc="lower left", ncol=2, handlelength=1.0)
+    save(fig, f"scn_si_slices_{model}")
+
+
+if __name__ == "__main__":
+    FIGS = (sys.argv[sys.argv.index("--figs") + 1] if "--figs" in sys.argv else "fits,dynamics,si").split(",")
+    set_prl_style("pnas")
+    if "si" in FIGS:
+        fig_si_processing()
     for model in MODELS_ARG:
-        fig_fits(model); fig_dynamics(model)
+        if "fits" in FIGS:
+            fig_fits(model)
+        if "dynamics" in FIGS:
+            fig_dynamics(model)
+        if "si" in FIGS:
+            fig_si_slices(model)
         print(f"[figures] {model} done", flush=True)

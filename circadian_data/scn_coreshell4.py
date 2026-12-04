@@ -54,6 +54,10 @@ over all starts within NEAR of the best loss (stability of the couplings used do
 
     PATH="$HOME/conda/envs/pycobi/bin:$PATH" python scn_coreshell4.py targets time fit figure [--slices 1,2,3,4,5]
         [--models base,tr] [--starts 32] [--procs 64]
+    Anatomy-first split pilot (2026-12-03): ... --v3 ceil --slices 1,2,3 (once), then per partition
+        ... --v3 --split <name> targets fit loglik --models wrwt --slices 1,2,3 --starts 8
+    (partitions from scn_core_ellipse.py pilot; outputs in coreshell4/splits/<name>/; loglik = split-invariant
+    per-cell phase log-likelihood of the fit, cell_loglik)
 Output: data_paths.MPMF/circadian_data/coreshell4/
 """
 import os, sys, json, time
@@ -85,8 +89,21 @@ if V3:
     TAG = "_v3"
 
 
+# SPLIT (2026-12-03, step 2 of the anatomy-first core/shell split, scn_core_ellipse.py pilot): --split <name> takes
+# the four ensembles from core_ellipse/pilot/scn<i>_<name>.npz (ens = 2·nucleus + shell, nucleus 0 = LEFT in the
+# dorsal-up display frame, so "A" = left, "B" = right); targets, mixtures, fits and scores go to coreshell4/splits/<name>/.
+# Fits are seeded from the default-split fit of the same model (lobe-specific factors mapped A/B → left/right).
+SPLIT = sys.argv[sys.argv.index("--split") + 1] if "--split" in sys.argv else None
+OUTS = dp.ensure(os.path.join(OUT, "splits", SPLIT)) if SPLIT else OUT
+
+
 def tgload(i):
     return TG.load(i, version=TVER)
+
+
+def lobeA_side(i):
+    """Display side (0 = left, 1 = right) of scn_common.lobes' lobe A (scn_core_ellipse outlines)."""
+    return int(json.load(open(os.path.join(S.OUT, "core_ellipse", "outlines.json")))[str(i)]["lobeA_side"])
 NEAR = 0.05                               # starts within 5 % of the best loss define the near-optimal set
 SIG_R = 0.05
 SIG0 = 0.5 * 2 * np.pi / 24
@@ -154,9 +171,13 @@ def ensembles(i):
     import scn_coreshell_frequency as CF
     import scn_coreshell_geometry as GE
     import scn_frequency_figure as FF
-    geo = json.load(open(os.path.join(S.OUT, "writeup", "scn_core_shell_geometry.json")))["slices"][str(i)]
     r = FF.analyse(i, "epoch"); f, se = r["f"]["ttx"], r["se"]["ttx"]
     idx = np.where(np.isfinite(f) & np.isfinite(se))[0]
+    if SPLIT:                                                         # anatomy-first split (scn_core_ellipse pilot)
+        z_ = np.load(os.path.join(S.OUT, "core_ellipse", "pilot", f"scn{i}_{SPLIT}.npz"))
+        assert z_["ens"].size == idx.size, "pilot partition does not match the fit-target cells"
+        return idx, z_["ens"].astype(int), f[idx], se[idx], f"split:{SPLIT}"
+    geo = json.load(open(os.path.join(S.OUT, "writeup", "scn_core_shell_geometry.json")))["slices"][str(i)]
     d = CF.slice_data(i); xl, yl, _, _ = GE.frame(d)
     best = geo["best"]; pr = geo[best]["params"]; sgn = geo[best]["sign"]
     coord = (np.cos(pr["phi"]) * xl + np.sin(pr["phi"]) * yl) if best == "Pm" else np.hypot(xl - pr["a"], yl - pr["b"])
@@ -167,22 +188,34 @@ def ensembles(i):
     return idx, ens, f[idx], se[idx], best
 
 
-def build_targets(i):
+def synthetic_phases(i):
+    """(N_CEIL, T, cells) phases of PERFECTLY synchronised synthetic traces of the scn_targets cells through the same
+    pipeline (each cell's trend, envelope and calibrated noise; scn_pipeline_validation "sync"), cached: the ensemble
+    ceilings of ANY split are coherences of subsets of these (identical to the former per-split computation)."""
+    fp = os.path.join(OUT, f"scn{i}_ceiling_phases{TVER}.npy")
+    if os.path.exists(fp):
+        return np.load(fp)
     import scn_pipeline_validation as V
-    g = tgload(i); idx, ens, f, se, best = ensembles(i)
-    PH = g["PH"][:, idx]
-    Z = [TG.mean_field(PH[:, ens == e]) for e in range(4)]
-    d = S.process(i); sel = np.zeros(d["N"], bool); sel[g["cells"]] = True
-    ttx, wash = int(g["ttx"]), int(g["wash"]); C = []
+    g = tgload(i); d = S.process(i); sel = np.zeros(d["N"], bool); sel[g["cells"]] = True
+    ttx, wash = int(g["ttx"]), int(g["wash"]); P = []
     for k in range(TG.N_CEIL):
         trend, A, noise, kick, Theta = V.ground_truth_inputs(d, sel, 1.0, np.random.default_rng(TG.SEED + 100 * i + k))
         xs = trend + A * np.cos(V.true_phases(d, sel, Theta, "sync", kick))
-        P = EP.process(xs + float(g["noise_scale"]) * noise, ttx, wash, cross=not V3, **TG.PIPE)["PH"][:, idx]
-        C.append([EP.coherence(P[:, ens == e]) for e in range(4)])
+        P.append(EP.process(xs + float(g["noise_scale"]) * noise, ttx, wash, cross=not V3, **TG.PIPE)["PH"])
+    P = np.array(P); np.save(fp, P)
+    return P
+
+
+def build_targets(i):
+    g = tgload(i); idx, ens, f, se, best = ensembles(i); ttx, wash = int(g["ttx"]), int(g["wash"])
+    PH = g["PH"][:, idx]
+    Z = [TG.mean_field(PH[:, ens == e]) for e in range(4)]
+    P_ = synthetic_phases(i)[:, :, idx]
+    C = [[EP.coherence(P_[k][:, ens == e]) for e in range(4)] for k in range(P_.shape[0])]
     c = np.nanmean(np.array(C), axis=0)
     out = dict(idx=idx, ens=ens, f=f, se=se, Z=np.array(Z), R=np.abs(np.array(Z)), c=c,
                n=np.bincount(ens, minlength=4), split=best)
-    np.savez_compressed(os.path.join(OUT, f"scn{i}_target4{TVER}.npz"), **out)
+    np.savez_compressed(os.path.join(OUTS, f"scn{i}_target4{TVER}.npz"), **out)
     T = int(g["T"]); v0, v1 = S.valid_window(T)
     m = lambda x, a, b: float(np.nanmean(x[a:b]))
     print(f"SCN{i} ({best}): n {out['n'].tolist()} | pre R/c " + " ".join(f"{m(out['R'][e], v0, ttx - 24):.2f}/"
@@ -192,7 +225,7 @@ def build_targets(i):
 
 
 def load_targets(i):
-    f = os.path.join(OUT, f"scn{i}_target4{TVER}.npz")
+    f = os.path.join(OUTS, f"scn{i}_target4{TVER}.npz")
     if not os.path.exists(f):
         return build_targets(i)
     z = np.load(f, allow_pickle=True)
@@ -202,7 +235,7 @@ def load_targets(i):
 def mixtures(i, tg):
     """Naive noise-floor mixture per ensemble (rad/h), cached; cell → component assignment."""
     import scn_deconvolution as DC
-    f = os.path.join(OUT, f"scn{i}_mixtures4.json")
+    f = os.path.join(OUTS, f"scn{i}_mixtures4.json")
     if os.path.exists(f):
         mixes = json.load(open(f))
     else:
@@ -313,7 +346,7 @@ def coupling_matrix(p):
     return G
 
 
-def simulate(p, i):
+def simulate(p, i, comp=False):
     g, tg, model, prep, z0, ti = context(i)
     Om, De, w, ce, pe = model["Om"], model["De"], model["w"], model["ens"], model["p"]
     W = np.zeros((4, Om.size)); W[ce, np.arange(Om.size)] = w / pe[ce]          # ensemble mean-field weights
@@ -345,6 +378,8 @@ def simulate(p, i):
         z = z + DT / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
         if (s_ + 1) % sub == 0:
             out[(s_ + 1) // sub] = z
+    if comp:
+        return out @ W.T, out @ w, out                                             # + (n+1, M) component z_m
     return out @ W.T, out @ w                                                      # (n+1, 4), (n+1,)
 
 
@@ -398,6 +433,42 @@ def loss(x, keys, i, detail=False):
     return L
 
 
+def cell_loglik(p, i):
+    """SPLIT-INVARIANT score of a fit (2026-12-03): mean log-likelihood, in nats per cell-hour relative to a uniform
+    phase, of every fit-target cell's phase RELATIVE TO THE SLICE MEAN PHASE under the fitted model. A cell assigned to
+    frequency component m has the wrapped-Cauchy (OA / Poisson-kernel) phase density with complex parameter
+    ζ = c(t) z_m(t) e^{−iΨ_model(t)}: c = the SLICE measurement ceiling (a wrapped-Cauchy measurement error convolves
+    to |ζ| = c|z_m|; the slice ceiling does not depend on the split), Ψ_model the model's slice mean phase, compared
+    with θ_j(t) − Ψ_data(t). The same cells, hours (slice mask) and phases enter for every split, so the score compares
+    splits on the same data (the split-dependent R loss does not)."""
+    g, tg, model, prep, z0, ti = context(i)
+    Ze, Z, out = simulate(p, i, comp=True)
+    PH = g["PH"][ti][:, tg["idx"]]
+    rel = PH - np.angle(TG.mean_field(PH))[:, None]
+    zeta = np.clip(g["c"][ti], 0, 1)[:, None] * out[:, model["assign"]] * np.exp(-1j * np.angle(Z))[:, None]
+    r2 = np.minimum(np.abs(zeta) ** 2, 1 - 1e-9)
+    ll = np.log((1 - r2) / np.abs(np.exp(1j * np.nan_to_num(rel)) - zeta) ** 2)
+    ok = np.isfinite(PH) & (g["mask"][ti] > 0)[:, None] & np.isfinite(ll)
+    ttx, wash = float(g["ttx"]), float(g["wash"])
+    ep = dict(all=np.ones(ti.size, bool), pre=ti < ttx, ttx=(ti >= ttx) & (ti < wash), post=ti >= wash)
+    return {k: dict(nats=float(ll[ok & m[:, None]].mean()), n=int((ok & m[:, None]).sum())) for k, m in ep.items()}
+
+
+def loglik_stage(slices, models):
+    for name in models:
+        res = {}
+        for i in slices:
+            fp = os.path.join(OUTS, f"scn{i}_{name}{TAG}_fit.npy")
+            if not os.path.exists(fp):
+                continue
+            r = np.load(fp, allow_pickle=True).item(); sc = cell_loglik(r["params"], i)
+            res[str(i)] = dict(score=sc, loss=float(r["loss"]))
+            print(f"[loglik {name}{' ' + SPLIT if SPLIT else ''}] SCN{i}: " + ", ".join(
+                f"{k} {v['nats']:+.4f}" for k, v in sc.items()) + f" nats/cell-h | R loss {r['loss'] * 1e3:.3f}e-3",
+                flush=True)
+        json.dump(res, open(os.path.join(OUTS, f"loglik_{name}{TAG}.json"), "w"), indent=1)
+
+
 # ─── fitting ─────────────────────────────────────────────────────────────────────────────────────
 def _job(args):
     i, keys, x0, maxiter, xatol, fatol = args
@@ -423,10 +494,15 @@ def fit(slices, models, n_starts, procs):
         for i in slices:
             X0 = [x_start] + [x_start + rng.normal(0, 1.2, nf) for _ in range(n_starts - 1)]
             src = [os.path.join(OUT, f"scn{i}_{m}{TAG}_fit.npy") for m in SEED_FROM.get(name, ())]
+            if SPLIT:                                            # split: seed from the default-split fit of this model
+                src = [os.path.join(OUT, f"scn{i}_{name}{TAG}_fit.npy")]
             if src and all(os.path.exists(s_) for s_ in src):  # half the starts around the seed models' optimum
                 p0 = {**START, **np.load(src[0], allow_pickle=True).item()["params"]}
                 for s_ in src[1:]:                               # later sources: only the width factors
                     q_ = np.load(s_, allow_pickle=True).item()["params"]; p0.update({k: q_[k] for k in WS if k in q_})
+                if SPLIT and lobeA_side(i) == 1:                 # lobe A of the default split is the RIGHT nucleus
+                    for a_, b_ in (("s_cA", "s_cB"), ("s_sA", "s_sB")):
+                        p0[a_], p0[b_] = p0[b_], p0[a_]
                 x_seed = to_x(p0, keys)
                 n_s = n_starts // 2
                 fresh = [j for j, k_ in enumerate(free_keys(keys)) if k_ in SEED_FRESH.get(name, ())]
@@ -461,7 +537,7 @@ def fit(slices, models, n_starts, procs):
                        t_rec_h=t_rec(det["params"], float(g["ttx"]), float(g["wash"])),
                        start_losses=sorted(r[2] for r in R if r[0] == i), coupling=cs(det["params"]),
                        coupling_near=spread, n_near=len(near) - 1)
-            np.save(os.path.join(OUT, f"scn{i}_{name}{TAG}_fit.npy"), det, allow_pickle=True)
+            np.save(os.path.join(OUTS, f"scn{i}_{name}{TAG}_fit.npy"), det, allow_pickle=True)
             print(f"[fit {name}] SCN{i}: loss {L * 1e3:.3f}e-3 | RMSE " +
                   "/".join(f"{v:.3f}" for v in det["rmse_e"]) + f" (cA/sA/cB/sB) slice {det['rmse_g']:.3f} | phase "
                   f"{det['phase_term'] * 1e3:.2f}e-3 | t_rec − t_wash {det['t_rec_h'] - float(g['wash']):.0f} h | " +
@@ -496,7 +572,7 @@ def figure(slices, models):
             ax[3, k].plot(td, dd, color=("#1b7837", "#762a83")[L], lw=0.7, alpha=0.6)
         ax[2, k].plot(td, g["R"], color="k", lw=0.7, alpha=0.6)
         for name in models:
-            fp = os.path.join(OUT, f"scn{i}_{name}{TAG}_fit.npy")
+            fp = os.path.join(OUTS, f"scn{i}_{name}{TAG}_fit.npy")
             if not os.path.exists(fp):
                 continue
             r = np.load(fp, allow_pickle=True).item(); tt = r["ti"] / 24
@@ -514,13 +590,16 @@ def figure(slices, models):
     ax[0, 0].set_ylabel("lobe A R"); ax[1, 0].set_ylabel("lobe B R"); ax[2, 0].set_ylabel("slice R")
     ax[3, 0].set_ylabel("shell − core (h)"); ax[2, 0].legend(frameon=False, fontsize=5.5)
     for ext in ("png", "pdf"):
-        fig.savefig(os.path.join(OUT, f"scn_coreshell4_fits{TAG}" + ("" if set(models) <= {"base", "tr"} else "_" + "-".join(models)) + f".{ext}"), dpi=250)
+        fig.savefig(os.path.join(OUTS, f"scn_coreshell4_fits{TAG}" + ("" if set(models) <= {"base", "tr"} else "_" + "-".join(models)) + f".{ext}"), dpi=250)
 
 
 if __name__ == "__main__":
     arg = lambda k, d_, t=str: t(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else d_
     slices = arg("--slices", [1, 2, 3, 4, 5], lambda s_: [int(v) for v in s_.split(",")])
     models = arg("--models", ["base", "tr"], lambda s_: s_.split(","))
+    if "ceil" in sys.argv:                          # cache the synthetic phases (once, before parallel split jobs)
+        for i in slices:
+            synthetic_phases(i)
     if "targets" in sys.argv:
         for i in slices:
             build_targets(i)
@@ -532,5 +611,7 @@ if __name__ == "__main__":
               f"{context(i)[2]['Om'].size}); start loss {L:.4g}")
     if "fit" in sys.argv:
         fit(slices, models, arg("--starts", 32, int), arg("--procs", os.cpu_count(), int))
+    if "loglik" in sys.argv:
+        loglik_stage(slices, models)
     if "figure" in sys.argv:
         figure(slices, models)
